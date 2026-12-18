@@ -514,6 +514,13 @@ async function initVinos() {
     ALTER TABLE vino_cierres ADD COLUMN IF NOT EXISTS ubicaciones JSONB;
     ALTER TABLE vino_cierres ADD COLUMN IF NOT EXISTS historico BOOLEAN DEFAULT false;
     ALTER TABLE vino_cierre_items ADD COLUMN IF NOT EXISTS ubicaciones JSONB;
+    -- nombres anteriores de cada vino (etiqueta|cepa|bodega): así los conteos viejos
+    -- se siguen reconociendo después de unificar los nombres en las planillas
+    ALTER TABLE vinos ADD COLUMN IF NOT EXISTS claves_ant TEXT[] DEFAULT '{}';
+    -- planilla de traslados Wheelwright → Pichincha (una pestaña por mes, una columna por viaje)
+    INSERT INTO vino_planillas (local, tipo, url) VALUES
+      ('Wheelwright', 'traslados', 'https://docs.google.com/spreadsheets/d/1MJkC1S73jg5WHN0zcDlVeEfr2cVOpJeuG9bc2wf7vRM/edit')
+      ON CONFLICT (local, tipo) DO NOTHING;
   `);
 }
 initVinos().catch((err) => console.error('Error creando tablas de vinos:', err));
@@ -975,7 +982,7 @@ function columnasCatalogo(filas) {
     const etiqueta = idx('ETIQUETA', 'ETIQUETAS');
     if (etiqueta < 0) continue;
     return {
-      h: i, etiqueta, tipo: idx('VINO', 'TIPO'), cepa: idx('CEPA'), bodega: idx('BODEGA'), region: idx('REGION'),
+      h: i, etiqueta, sku: idx('SKU'), tipo: idx('VINO', 'TIPO'), cepa: idx('CEPA'), bodega: idx('BODEGA'), region: idx('REGION'),
       proveedor: idx('PROVEEDOR', 'DISTRIBUIDOR'),
       // contacto del proveedor: columna REFERENTE (en Pichincha la columna antes de REGION no tiene título)
       referente: idx('REFERENTE', 'CONTACTO') >= 0 ? idx('REFERENTE', 'CONTACTO') : (idx('REGION') > 0 && H[idx('REGION') - 1] === '' ? idx('REGION') - 1 : -1),
@@ -987,7 +994,7 @@ function columnasCatalogo(filas) {
     };
   }
   // sin encabezados: formato viejo (A tipo, C etiqueta, D cepa, F bodega, H región, I distribuidor, L costo, N precio)
-  return { h: 0, etiqueta: 2, tipo: 0, cepa: 3, bodega: 5, referente: 6, region: 7, proveedor: 8, costo: 11, costoAlt: -1, precio: 13 };
+  return { h: 0, etiqueta: 2, sku: -1, tipo: 0, cepa: 3, bodega: 5, referente: 6, region: 7, proveedor: 8, costo: 11, costoAlt: -1, precio: 13 };
 }
 
 async function syncCatalogo(client, local, url) {
@@ -998,11 +1005,22 @@ async function syncCatalogo(client, local, url) {
   const existentes = await client.query('SELECT id, clave, nombre, bodega, varietal FROM vinos');
   const porClave = new Map();
   existentes.rows.forEach((v) => porClave.set(v.clave || claveVino(v.nombre, v.varietal, v.bodega), v.id));
+  const porId = new Set(existentes.rows.map((v) => v.id));
+  // cuántas veces aparece cada SKU en la planilla: solo se confía en los que aparecen una vez
+  const skuCount = new Map();
+  for (let i = c.h + 1; i < filas.length; i++) {
+    const s = col(filas[i] || [], c.sku).toUpperCase();
+    if (s) skuCount.set(s, (skuCount.get(s) || 0) + 1);
+  }
   const vistos = new Set();
   for (let i = c.h + 1; i < filas.length; i++) {
     const f = filas[i] || [];
     const etiqueta = col(f, c.etiqueta);
     if (!etiqueta) continue;
+    // 1) por SKU: si la etiqueta se renombró en la planilla, se actualiza el mismo vino (no se crea otro)
+    const sku = col(f, c.sku).toUpperCase();
+    const mSku = sku.match(/^V?0*(\d+)$/);
+    const idSku = mSku && skuCount.get(sku) === 1 && porId.has(Number(mSku[1])) ? Number(mSku[1]) : null;
     const tipo = capitalizar(col(f, c.tipo)) || 'Tinto';
     const cepa = col(f, c.cepa) || null;
     const bodega = col(f, c.bodega) || null;
@@ -1012,20 +1030,25 @@ async function syncCatalogo(client, local, url) {
     const costo = plata(col(f, c.costo)) || plata(col(f, c.costoAlt));
     const precio = plata(col(f, c.precio));
     const clave = claveVino(etiqueta, cepa, bodega);
-    if (vistos.has(clave)) continue; // fila repetida en la planilla
-    vistos.add(clave);
+    const visto = idSku ? 'id:' + idSku : clave;
+    if (vistos.has(visto)) continue; // fila repetida en la planilla
+    vistos.add(visto);
     res.leidos++;
-    let id = porClave.get(clave);
+    let id = idSku || porClave.get(clave);
     if (id) {
-      // actualiza datos de la planilla; costo/precio solo si la planilla los trae
+      // actualiza datos de la planilla; costo/precio solo si la planilla los trae.
+      // Si cambió el nombre, el anterior queda en claves_ant (para reconocer los conteos viejos).
       await client.query(
         `UPDATE vinos SET nombre=$1, varietal=$2, bodega=$3, tipo=$4, region=$5, proveedor=COALESCE($6, proveedor),
            costo=CASE WHEN $7::numeric > 0 THEN $7::numeric ELSE costo END,
            precio_botella=CASE WHEN $8::numeric > 0 THEN $8::numeric ELSE precio_botella END,
+           claves_ant=CASE WHEN clave IS NOT NULL AND clave<>$9 AND NOT (clave = ANY(COALESCE(claves_ant,'{}')))
+                           THEN array_append(COALESCE(claves_ant,'{}'), clave) ELSE claves_ant END,
            clave=$9, referente=COALESCE($11, referente), updated_at=now()
          WHERE id=$10`,
         [etiqueta, cepa, bodega, tipo, region, proveedor, costo, precio, clave, id, referente]
       );
+      porClave.set(clave, id);
       res.actualizados++;
     } else {
       const r = await client.query(
@@ -1042,33 +1065,37 @@ async function syncCatalogo(client, local, url) {
   return res;
 }
 
-async function syncStock(client, local, url, usuario) {
-  const filas = await leerHoja(url);
-  const res = { filas: 0, ajustes: 0, creados: 0, noEncontrados: [] };
-  // busca la fila de encabezados: el stock se toma de la columna TOTAL
-  // (Wheelwright: columna M, Pichincha: columna K); si no hay TOTAL, STOCK/CANTIDAD/BOTELLAS
-  let h = -1, cols = {};
+// Busca la fila de encabezados de una pestaña de conteo: el stock se toma de la columna TOTAL
+// (si no hay, STOCK/CANTIDAD/BOTELLAS). Ubicaciones = columnas con nombre entre la descripción
+// del vino (SKU..BODEGA que estén antes del stock) y la columna de stock.
+// El SKU puede estar al final (Pichincha: columna L, después de STOCK y REPO).
+function columnasStock(filas) {
   for (let i = 0; i < Math.min(filas.length, 10); i++) {
     const head = (filas[i] || []).map(norm);
     let iStock = head.indexOf('TOTAL');
     if (iStock < 0) iStock = head.findIndex((x) => x === 'STOCK' || x.startsWith('STOCK') || x === 'CANTIDAD' || x === 'BOTELLAS');
-    if (iStock >= 0) {
-      h = i;
-      const etq = head.indexOf('ETIQUETA') >= 0 ? head.indexOf('ETIQUETA') : head.indexOf('ETIQUETAS');
-      cols = { stock: iStock, sku: head.indexOf('SKU'), tipo: head.indexOf('TIPO'), etiqueta: etq, cepa: head.indexOf('CEPA'), bodega: head.indexOf('BODEGA'),
-        // botellas que entraron desde el último cierre (no suma al STOCK de la planilla)
-        repo: head.findIndex((x) => x.startsWith('REPOSICION') || x === 'REPO') };
-      // ubicaciones = columnas con nombre entre la descripción del vino (SKU..BODEGA) y la columna de stock
-      const desc = Math.max(cols.sku, cols.tipo, cols.etiqueta, cols.cepa, cols.bodega);
-      cols.ubic = [];
-      for (let k = desc + 1; k < iStock; k++) {
-        const nombre = String((filas[i] || [])[k] == null ? '' : filas[i][k]).trim().toUpperCase();
-        if (nombre && k !== cols.repo) cols.ubic.push({ k, nombre });
-      }
-      break;
+    if (iStock < 0) continue;
+    const etq = head.indexOf('ETIQUETA') >= 0 ? head.indexOf('ETIQUETA') : head.indexOf('ETIQUETAS');
+    const cols = { stock: iStock, sku: head.indexOf('SKU'), tipo: head.indexOf('TIPO'), etiqueta: etq, cepa: head.indexOf('CEPA'), bodega: head.indexOf('BODEGA'),
+      // columna REPO vieja dentro del conteo (reemplazada por la pestaña REPO)
+      repo: head.findIndex((x) => x.startsWith('REPOSICION') || x === 'REPO') };
+    const desc = Math.max(-1, ...[cols.sku, cols.tipo, cols.etiqueta, cols.cepa, cols.bodega].filter((k) => k < iStock));
+    cols.ubic = [];
+    for (let k = desc + 1; k < iStock; k++) {
+      const nombre = String((filas[i] || [])[k] == null ? '' : filas[i][k]).trim().toUpperCase();
+      if (nombre && k !== cols.repo) cols.ubic.push({ k, nombre });
     }
+    return { h: i, cols };
   }
-  if (h < 0) throw new Error('La planilla de stock necesita una columna llamada TOTAL (o STOCK)');
+  return null;
+}
+
+async function syncStock(client, local, url, usuario) {
+  const filas = await leerHoja(url);
+  const res = { filas: 0, ajustes: 0, creados: 0, noEncontrados: [] };
+  const enc = columnasStock(filas);
+  if (!enc) throw new Error('La planilla de stock necesita una columna llamada TOTAL (o STOCK)');
+  const { h, cols } = enc;
   const vinos = await client.query('SELECT * FROM vinos');
   const porId = new Map(vinos.rows.map((v) => [v.id, v]));
   const porClave = new Map(vinos.rows.map((v) => [v.clave || claveVino(v.nombre, v.varietal, v.bodega), v]));
@@ -1078,7 +1105,6 @@ async function syncStock(client, local, url, usuario) {
   const val = (f, k) => (k >= 0 && f[k] != null ? String(f[k]).trim() : '');
   const contados = new Map(); // vino_id -> { vino, contado } (si un vino aparece en dos filas, se suman)
   const skuPendientes = []; // filas sin SKU: se completan en la planilla después del COMMIT
-  const repoFilas = []; // filas con REPOSICION cargada: se vacían en la planilla después del COMMIT
   // cuántas veces aparece cada SKU: si es único se confía en él aunque el nombre en la planilla haya cambiado
   const skuCount = new Map();
   for (let i = h + 1; i < filas.length; i++) {
@@ -1124,9 +1150,6 @@ async function syncStock(client, local, url, usuario) {
     if (!vino) { res.noEncontrados.push(sku || `fila ${i + 1}`); continue; }
     res.filas++;
     if (!sku && cols.sku >= 0) skuPendientes.push({ fila: i + 1, sku: skuDe(vino.id) });
-    const repoCrudo = val(f, cols.repo);
-    const repo = repoCrudo === '' ? 0 : num(repoCrudo.replace(',', '.'));
-    if (repoCrudo !== '') repoFilas.push(i + 1);
     const prev = contados.get(vino.id);
     const ub = prev ? prev.ub : {};
     for (const u of cols.ubic) {
@@ -1134,7 +1157,7 @@ async function syncStock(client, local, url, usuario) {
       const n = c === '' ? 0 : num(c.replace(',', '.'));
       if (n) ub[u.nombre] = (ub[u.nombre] || 0) + n;
     }
-    contados.set(vino.id, { vino, contado: (prev ? prev.contado : 0) + contado, repo: (prev ? prev.repo : 0) + repo, ub });
+    contados.set(vino.id, { vino, contado: (prev ? prev.contado : 0) + contado, ub });
   }
   for (const { vino, contado } of contados.values()) {
     await vincularLocal(client, vino.id, local);
@@ -1162,28 +1185,41 @@ async function syncStock(client, local, url, usuario) {
       stock.set(vinoId, 0);
       res.ajustes++;
     }
-    res.cierre = await guardarCierre(client, local, stock, contados, usuario, cols.ubic.map((u) => u.nombre));
+    // reposición del cierre = filas de la pestaña REPO con fecha posterior al cierre anterior y hasta hoy
+    // (la pestaña no se borra nunca: cada fila cuenta una sola vez porque cae en un solo intervalo)
+    const hoyAR = fechaAR();
+    const pc = await client.query(
+      "SELECT to_char(MAX(fecha),'YYYY-MM-DD') AS f FROM vino_cierres WHERE local=$1 AND NOT historico AND fecha < $2", [local, hoyAR]);
+    const desdeRepo = pc.rows[0] && pc.rows[0].f;
+    const repoMap = new Map();
+    if (desdeRepo && filas.hoja) {
+      const ents = await leerRepo(filas.hoja.id);
+      for (const e of ents) {
+        if (!(e.fecha > desdeRepo && e.fecha <= hoyAR)) continue;
+        const m = e.sku.match(/^V?0*(\d+)$/);
+        if (!m || !porId.has(Number(m[1]))) { res.noEncontrados.push(`REPO fila ${e.fila} (${e.sku || 'sin SKU'})`); continue; }
+        repoMap.set(Number(m[1]), (repoMap.get(Number(m[1])) || 0) + e.cantidad);
+      }
+    }
+    res.cierre = await guardarCierre(client, local, stock, contados, usuario, cols.ubic.map((u) => u.nombre), repoMap);
   }
   if (filas.hoja && cols.sku >= 0) res._skus = { ...filas.hoja, colSku: cols.sku, pendientes: skuPendientes };
-  if (res.cierre && filas.hoja && cols.repo >= 0 && repoFilas.length) res._repo = { ...filas.hoja, colRepo: cols.repo, filas: repoFilas };
+  if (filas.hoja) res._libro = filas.hoja.id; // para actualizar la pestaña CATALOGO
   return res;
 }
 
 // Fecha de hoy en Argentina (el servidor corre en UTC).
 function fechaAR() { return new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10); }
 
-// Guarda la foto del stock del local (cierre del día) con la reposición cargada en la planilla.
-// Si ya hubo un cierre hoy, se reemplaza el stock y la reposición se suma a la que ya estaba
-// (la columna REPOSICION se vacía después de cada sincronización, así no se cuenta dos veces).
-async function guardarCierre(client, local, stock, contados, usuario, ubicNombres = []) {
+// Guarda la foto del stock del local (cierre del día) con la reposición de la pestaña REPO.
+// Si ya hubo un cierre hoy, se reemplaza entero (la reposición se vuelve a calcular por fecha,
+// así no se cuenta dos veces).
+async function guardarCierre(client, local, stock, contados, usuario, ubicNombres = [], repoMap = new Map()) {
   const fecha = fechaAR();
   const ex = await client.query('SELECT id FROM vino_cierres WHERE local=$1 AND fecha=$2', [local, fecha]);
   let id;
-  const repoPrev = new Map();
   if (ex.rows[0]) {
     id = ex.rows[0].id;
-    const r = await client.query('SELECT vino_id, reposicion FROM vino_cierre_items WHERE cierre_id=$1 AND reposicion<>0', [id]);
-    r.rows.forEach((x) => repoPrev.set(x.vino_id, num(x.reposicion)));
     await client.query('DELETE FROM vino_cierre_items WHERE cierre_id=$1', [id]);
     await client.query('UPDATE vino_cierres SET usuario=$2, created_at=now(), historico=false WHERE id=$1', [id, usuario]);
   } else {
@@ -1193,12 +1229,12 @@ async function guardarCierre(client, local, stock, contados, usuario, ubicNombre
   const totUb = new Map(ubicNombres.map((n) => [n, 0]));
   for (const c of contados.values()) Object.entries(c.ub || {}).forEach(([k, n]) => totUb.set(k, (totUb.get(k) || 0) + n));
   await client.query('UPDATE vino_cierres SET ubicaciones=$2 WHERE id=$1', [id, JSON.stringify([...totUb.entries()])]);
-  const ids = new Set([...stock.keys(), ...repoPrev.keys(), ...contados.keys()]);
+  const ids = new Set([...stock.keys(), ...repoMap.keys(), ...contados.keys()]);
   const vids = [], sts = [], reps = [], ubs = [];
   let repoTot = 0;
   for (const vid of ids) {
     const s = num(stock.get(vid));
-    const rp = (repoPrev.get(vid) || 0) + (contados.has(vid) ? num(contados.get(vid).repo) : 0);
+    const rp = num(repoMap.get(vid));
     if (s === 0 && rp === 0) continue;
     vids.push(vid); sts.push(s); reps.push(rp);
     ubs.push(contados.has(vid) ? JSON.stringify(contados.get(vid).ub || {}) : null);
@@ -1213,18 +1249,6 @@ async function guardarCierre(client, local, stock, contados, usuario, ubicNombre
   }
   const n = await client.query('SELECT COUNT(*)::int AS n FROM vino_cierres WHERE local=$1 AND NOT historico', [local]);
   return { fecha, reposicion: repoTot, primero: n.rows[0].n === 1 };
-}
-
-// Vacía las celdas de REPOSICION que ya quedaron registradas en el cierre.
-async function limpiarReposicion(info) {
-  if (!info || !info.filas.length) return 0;
-  const letra = String.fromCharCode(65 + info.colRepo);
-  const titulo = info.title.replace(/'/g, "''");
-  await sheetsClient().spreadsheets.values.batchClear({
-    spreadsheetId: info.id,
-    requestBody: { ranges: info.filas.map((f) => `'${titulo}'!${letra}${f}`) },
-  });
-  return info.filas.length;
 }
 
 function requireAdminOSocio(req, res, next) {
@@ -1248,7 +1272,7 @@ app.put('/api/vinos-planillas', requireAdmin, async (req, res) => {
   const items = Array.isArray(req.body.planillas) ? req.body.planillas : [];
   try {
     for (const p of items) {
-      if (!LOCALES_VINO.includes(p.local) || !['catalogo', 'stock'].includes(p.tipo)) continue;
+      if (!LOCALES_VINO.includes(p.local) || !['catalogo', 'stock', 'traslados'].includes(p.tipo)) continue;
       await pool.query(
         `INSERT INTO vino_planillas (local, tipo, url) VALUES ($1,$2,$3)
          ON CONFLICT (local, tipo) DO UPDATE SET url=EXCLUDED.url`,
@@ -1287,15 +1311,16 @@ app.post('/api/vinos/sync', requireAdminOSocio, async (req, res) => {
       }
       delete out.stock._skus;
     }
-    // la reposición ya quedó guardada en el cierre: se vacía la columna para la semana siguiente
-    if (out.stock && out.stock._repo) {
+    // la pestaña CATALOGO de la planilla de stock (de donde la pestaña REPO saca los nombres) queda al día
+    // (ya no se vacía ninguna columna: la pestaña REPO guarda todo el historial con fecha)
+    if (out.stock && out.stock._libro) {
       try {
-        out.stock.repoLimpiadas = await limpiarReposicion(out.stock._repo);
+        out.stock.catalogo = await escribirCatalogo(out.stock._libro);
       } catch (e) {
-        console.error('No se pudo vaciar REPOSICION:', e.message);
-        out.stock.repoError = 'La reposición quedó registrada pero no pude vaciar la columna REPOSICION: vaciala a mano para no contarla dos veces';
+        console.error('No se pudo actualizar CATALOGO:', e.message);
+        out.stock.catalogoError = `No pude actualizar la pestaña CATALOGO. Compartí la planilla como Editor con ${serviceAccountEmail() || 'la cuenta de servicio'}`;
       }
-      delete out.stock._repo;
+      delete out.stock._libro;
     }
     res.json(out);
   } catch (err) {
@@ -1326,23 +1351,9 @@ async function hojaStock(local) {
   const url = pr.rows[0] && pr.rows[0].url;
   if (!url) throw Object.assign(new Error(`No hay planilla de stock configurada para ${local}`), { status: 400 });
   const filas = await leerHoja(url);
-  // mismo criterio que syncStock: encabezado con TOTAL/STOCK y ubicaciones entre BODEGA y esa columna
-  for (let i = 0; i < Math.min(filas.length, 10); i++) {
-    const head = (filas[i] || []).map(norm);
-    let iStock = head.indexOf('TOTAL');
-    if (iStock < 0) iStock = head.findIndex((x) => x === 'STOCK' || x.startsWith('STOCK') || x === 'CANTIDAD' || x === 'BOTELLAS');
-    if (iStock < 0) continue;
-    const etq = head.indexOf('ETIQUETA') >= 0 ? head.indexOf('ETIQUETA') : head.indexOf('ETIQUETAS');
-    const cols = { sku: head.indexOf('SKU'), tipo: head.indexOf('TIPO'), etiqueta: etq, cepa: head.indexOf('CEPA'), bodega: head.indexOf('BODEGA'),
-      repo: head.findIndex((x) => x.startsWith('REPOSICION') || x === 'REPO') };
-    const desc = Math.max(cols.sku, cols.tipo, cols.etiqueta, cols.cepa, cols.bodega);
-    cols.ubic = [];
-    for (let k = desc + 1; k < iStock; k++) {
-      const nombre = String((filas[i] || [])[k] == null ? '' : filas[i][k]).trim().toUpperCase();
-      if (nombre && k !== cols.repo) cols.ubic.push({ k, nombre });
-    }
-    return { filas, h: i, cols, hoja: filas.hoja };
-  }
+  // mismo criterio que syncStock
+  const enc = columnasStock(filas);
+  if (enc) return { filas, h: enc.h, cols: enc.cols, hoja: filas.hoja };
   throw Object.assign(new Error('La planilla de stock necesita una columna llamada TOTAL (o STOCK)'), { status: 400 });
 }
 const celda = (f, k) => (k >= 0 && f[k] != null ? String(f[k]).trim() : '');
@@ -1401,6 +1412,364 @@ app.post('/api/stock/:local', requireConteo(true), async (req, res) => {
     const code = err.code || (err.response && err.response.status);
     const msg = code === 403 ? `No puedo escribir en la planilla: compartila como Editor con ${serviceAccountEmail() || 'la cuenta de servicio'}` : err.message;
     res.status(err.status || 500).json({ error: msg || 'Error al guardar en la planilla de stock' });
+  }
+});
+
+// =====================================================================
+// ---------- CONSUMO POR CONTEOS (desde las planillas) ----------
+// Cada pestaña de la planilla de stock con una fecha en el nombre (26/10, 10-11, 1-12…) es un conteo.
+// Consumo entre dos conteos = stock del conteo anterior
+//   + reposición (pestaña REPO, por fecha)
+//   + traslados recibidos − traslados enviados (planilla de traslados, por fecha)
+//   − stock del conteo.
+// Una reposición o un traslado cuenta en el período si su fecha es posterior al conteo anterior
+// y hasta el día del conteo inclusive (ej. conteos 16/11 y 23/11: la del 18/11 entra, la del 25/11 va al siguiente).
+// No se escribe ni se borra nada en las pestañas de conteo, REPO ni traslados.
+// =====================================================================
+const TRASLADO = { origen: 'Wheelwright', destino: 'Pichincha' }; // la planilla de traslados es de Wheelwright a Pichincha
+const isoF = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+function fechaValida(y, m, d) {
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+// año más reciente en el que dd/mm no queda en el futuro
+function anioProbable(m, d) {
+  const hoy = fechaAR();
+  const y = Number(hoy.slice(0, 4));
+  return isoF(y, m, d) <= hoy ? y : y - 1;
+}
+const RE_DDMM = /^(\d{1,2})\s*[\/\-.]\s*(\d{1,2})(?:\s*[\/\-.]\s*(\d{2,4}))?$/;
+// "18/12/2026", "18/12/26", "18-12", "2026-12-18" o número de serie de Sheets → 'YYYY-MM-DD' (o null)
+function parseFecha(v, anio) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return null;
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return fechaValida(+m[1], +m[2], +m[3]) ? isoF(+m[1], +m[2], +m[3]) : null;
+  m = s.match(RE_DDMM);
+  if (m) {
+    const d = +m[1], mo = +m[2];
+    let y = m[3] ? +m[3] : (anio || (mo >= 1 && mo <= 12 ? anioProbable(mo, d) : 0));
+    if (y < 100) y += 2000;
+    return fechaValida(y, mo, d) ? isoF(y, mo, d) : null;
+  }
+  if (/^\d{5}(\.\d+)?$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 86400000).toISOString().slice(0, 10);
+  return null;
+}
+// Pestañas de conteo: las que tienen una fecha como nombre. El año se deduce de atrás para adelante
+// (la última pestaña es el conteo más reciente; si el día/mes "retrocede", es del año anterior).
+function pestanasDeConteo(hojas) {
+  const ts = [];
+  for (const hj of hojas) {
+    const m = String(hj.title).trim().match(RE_DDMM);
+    if (!m || !fechaValida(2024, +m[2], +m[1])) continue;
+    ts.push({ hj, d: +m[1], m: +m[2], y: m[3] ? (+m[3] < 100 ? +m[3] + 2000 : +m[3]) : null });
+  }
+  let sig = null;
+  for (let i = ts.length - 1; i >= 0; i--) {
+    const t = ts[i];
+    if (!t.y) {
+      if (!sig) t.y = anioProbable(t.m, t.d);
+      else t.y = t.m * 100 + t.d > sig.m * 100 + sig.d ? sig.y - 1 : sig.y;
+    }
+    sig = t;
+  }
+  return ts.filter((t) => fechaValida(t.y, t.m, t.d))
+    .map((t) => ({ title: t.hj.title, sheetId: t.hj.sheetId, fecha: isoF(t.y, t.m, t.d) }))
+    .sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+function errorAcceso(err, id) {
+  const code = err.code || (err.response && err.response.status);
+  if (code === 403 || code === 404) {
+    return new Error(`No tengo acceso a la planilla ${id}. Compartila con ${serviceAccountEmail() || 'la cuenta de servicio'}`);
+  }
+  return err;
+}
+async function leerLibro(url) {
+  const { id } = parseSheetUrl(url);
+  if (!id) throw new Error('El link de la planilla no es válido');
+  let meta;
+  try {
+    meta = await sheetsClient().spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties(sheetId,title,index)' });
+  } catch (err) { throw errorAcceso(err, id); }
+  return { id, hojas: meta.data.sheets.map((s) => s.properties).sort((a, b) => a.index - b.index) };
+}
+async function leerPestanas(id, titulos) {
+  if (!titulos.length) return {};
+  const r = await sheetsClient().spreadsheets.values.batchGet({
+    spreadsheetId: id, ranges: titulos.map((t) => `'${t.replace(/'/g, "''")}'!A:AZ`),
+  });
+  const out = {};
+  (r.data.valueRanges || []).forEach((vr, i) => { out[titulos[i]] = vr.values || []; });
+  return out;
+}
+// Pestaña REPO de la planilla de stock: SKU | ETIQUETA… (fórmula) | CANTIDAD | FECHA
+async function leerRepo(id, filas) {
+  if (!filas) {
+    try {
+      const r = await sheetsClient().spreadsheets.values.get({ spreadsheetId: id, range: "'REPO'!A:H" });
+      filas = r.data.values || [];
+    } catch (e) {
+      const code = e.code || (e.response && e.response.status);
+      if (code === 400) return []; // la planilla todavía no tiene pestaña REPO
+      throw e;
+    }
+  }
+  const H = (filas[0] || []).map(norm);
+  const c = { sku: H.indexOf('SKU'), cant: H.findIndex((x) => x.startsWith('CANTIDAD') || x === 'BOTELLAS'), fecha: H.findIndex((x) => x.startsWith('FECHA')) };
+  if (c.sku < 0 || c.cant < 0 || c.fecha < 0) return [];
+  const out = [];
+  for (let i = 1; i < filas.length; i++) {
+    const f = filas[i] || [];
+    const sku = String(f[c.sku] == null ? '' : f[c.sku]).trim().toUpperCase();
+    const crudo = String(f[c.cant] == null ? '' : f[c.cant]).trim();
+    if (!sku && !crudo) continue;
+    out.push({ fila: i + 1, sku, cantidad: num(crudo.replace(',', '.')), fecha: parseFecha(f[c.fecha]) });
+  }
+  return out;
+}
+// Planilla de traslados: una pestaña por mes ("nov 26"), columnas SKU, TIPO, ETIQUETA, CEPA, BODEGA, TOTAL MES
+// y una columna por viaje con la fecha ("05/11").
+async function leerTraslados(url) {
+  const libro = await leerLibro(url);
+  const datos = await leerPestanas(libro.id, libro.hojas.map((h) => h.title));
+  const out = [];
+  for (const hj of libro.hojas) {
+    const filas = datos[hj.title] || [];
+    const tm = norm(hj.title).match(/([A-Z]{3})[A-Z]*\s*'?(\d{2,4})\s*$/);
+    let anio = tm ? +tm[2] : null;
+    if (anio && anio < 100) anio += 2000;
+    const hi = filas.findIndex((f, i) => i < 10 && (f || []).map(norm).some((x) => x === 'SKU' || x.startsWith('ETIQUETA')));
+    if (hi < 0) continue;
+    const H = (filas[hi] || []).map(norm);
+    const etq = H.findIndex((x) => x.startsWith('ETIQUETA'));
+    const c = { sku: H.indexOf('SKU'), tipo: H.indexOf('TIPO'), etiqueta: etq, cepa: H.indexOf('CEPA'), bodega: H.indexOf('BODEGA') };
+    const viajes = [];
+    (filas[hi] || []).forEach((x, k) => { const f = RE_DDMM.test(String(x || '').trim()) ? parseFecha(x, anio) : null; if (f) viajes.push({ k, fecha: f }); });
+    const val = (f, k) => (k >= 0 && f[k] != null ? String(f[k]).trim() : '');
+    const nSku = new Map(); // un SKU repetido en la pestaña no se usa (se reconoce por nombre)
+    for (let i = hi + 1; i < filas.length; i++) { const s = val(filas[i] || [], c.sku).toUpperCase(); if (s) nSku.set(s, (nSku.get(s) || 0) + 1); }
+    for (let i = hi + 1; i < filas.length; i++) {
+      const f = filas[i] || [];
+      const etiqueta = val(f, c.etiqueta), sku = val(f, c.sku);
+      if (!etiqueta && !/^V?\d+$/i.test(sku)) continue; // filas vacías y "TOTAL POR VIAJE"
+      if (f.some((x) => norm(x).startsWith('TOTAL'))) continue;
+      for (const vj of viajes) {
+        const q = num(val(f, vj.k).replace(',', '.'));
+        if (q) out.push({ sku: sku.toUpperCase(), skuUnico: !sku || nSku.get(sku.toUpperCase()) === 1, tipo: val(f, c.tipo), etiqueta, cepa: val(f, c.cepa), bodega: val(f, c.bodega), fecha: vj.fecha, cantidad: q, hoja: hj.title });
+      }
+    }
+  }
+  return out;
+}
+// Reconoce el vino de una fila de cualquier planilla: por SKU (si no está repetido en esa pestaña),
+// por etiqueta+cepa+bodega (+tipo), por los nombres anteriores del vino, o por etiqueta+cepa si no es ambiguo.
+function resolvedorVinos(vinos) {
+  const porId = new Map(vinos.map((v) => [v.id, v]));
+  const porClave = new Map(), porEC = new Map();
+  const add = (k, v) => { if (k && !porClave.has(k)) porClave.set(k, v); };
+  vinos.forEach((v) => add(v.clave || claveVino(v.nombre, v.varietal, v.bodega), v));
+  vinos.forEach((v) => (v.claves_ant || []).forEach((k) => add(k, v)));
+  vinos.forEach((v) => { const k = norm(v.nombre) + '|' + norm(v.varietal); porEC.set(k, porEC.has(k) && porEC.get(k) !== v ? null : v); });
+  const claves = (r) => {
+    const clave = claveVino(r.etiqueta, r.cepa, r.bodega), tipoN = norm(r.tipo);
+    return { clave, claveTipo: tipoN ? clave + '|' + tipoN : clave, tipoN };
+  };
+  const tipoOk = (v, tipoN) => !tipoN || !v.tipo || norm(v.tipo) === tipoN;
+  return {
+    porSku(r) {
+      if (!r.sku || r.skuUnico === false) return null;
+      const m = r.sku.match(/^V?0*(\d+)$/);
+      return m ? porId.get(Number(m[1])) || null : null;
+    },
+    aprender(r, v) { // el nombre de una fila con SKU sirve para reconocer otras pestañas sin SKU
+      if (!r.etiqueta) return;
+      const { clave, claveTipo } = claves(r);
+      add(claveTipo, v); add(clave, v);
+    },
+    resolver(r) {
+      let v = this.porSku(r);
+      if (v || !r.etiqueta) return v;
+      const { clave, claveTipo, tipoN } = claves(r);
+      v = porClave.get(claveTipo) || porClave.get(clave);
+      if (v && tipoOk(v, tipoN)) return v;
+      v = porEC.get(norm(r.etiqueta) + '|' + norm(r.cepa));
+      return v && tipoOk(v, tipoN) ? v : null;
+    },
+    claves,
+  };
+}
+function marcarSkuUnicos(rows) {
+  const n = new Map();
+  rows.forEach((r) => { if (r.sku) n.set(r.sku, (n.get(r.sku) || 0) + 1); });
+  rows.forEach((r) => { r.skuUnico = !r.sku || n.get(r.sku) === 1; });
+  return rows;
+}
+
+async function consumoPlanillas(local) {
+  if (!LOCALES_VINO.includes(local)) throw Object.assign(new Error('Elegí el local'), { status: 400 });
+  const pr = await pool.query("SELECT local, tipo, url FROM vino_planillas WHERE url IS NOT NULL AND url<>''");
+  const urlStock = (pr.rows.find((r) => r.local === local && r.tipo === 'stock') || {}).url;
+  if (!urlStock) throw Object.assign(new Error(`No hay planilla de stock configurada para ${local}`), { status: 400 });
+  const urlTr = (pr.rows.find((r) => r.tipo === 'traslados') || {}).url;
+  const avisos = [];
+  const libro = await leerLibro(urlStock);
+  const conteos = pestanasDeConteo(libro.hojas);
+  const hojaRepo = libro.hojas.find((h) => norm(h.title) === 'REPO');
+  const datos = await leerPestanas(libro.id, [...conteos.map((c) => c.title), ...(hojaRepo ? [hojaRepo.title] : [])]);
+  const repo = hojaRepo ? await leerRepo(libro.id, datos[hojaRepo.title]) : [];
+  if (!hojaRepo) avisos.push('La planilla de stock no tiene pestaña REPO: la reposición se toma de la columna REPO de cada conteo.');
+  let tras = [];
+  if (urlTr && (local === TRASLADO.origen || local === TRASLADO.destino)) {
+    try { tras = await leerTraslados(urlTr); } catch (e) { avisos.push('No pude leer la planilla de traslados: ' + e.message); }
+  }
+  const signoTr = local === TRASLADO.destino ? 1 : -1;
+  const vr = await pool.query(
+    'SELECT id, nombre, varietal, bodega, tipo, clave, claves_ant, costo, precio_botella, activo FROM vinos ORDER BY activo DESC NULLS LAST, id');
+  const R = resolvedorVinos(vr.rows);
+  const val = (f, k) => (k >= 0 && f[k] != null ? String(f[k]).trim() : '');
+  const n0 = (s) => (s === '' ? 0 : num(String(s).replace(',', '.')));
+  // filas de cada conteo
+  const porConteo = conteos.map((c) => {
+    const filas = datos[c.title] || [];
+    const enc = columnasStock(filas);
+    if (!enc) { avisos.push(`La pestaña ${c.title} no tiene columna STOCK/TOTAL: no se usa`); return []; }
+    const { h, cols } = enc;
+    const out = [];
+    for (let i = h + 1; i < filas.length; i++) {
+      const f = filas[i] || [];
+      const etiqueta = val(f, cols.etiqueta), sku = val(f, cols.sku).toUpperCase();
+      if (!etiqueta && !sku) continue;
+      if (norm(etiqueta).startsWith('TOTAL')) continue;
+      out.push({ fila: i + 1, sku, tipo: val(f, cols.tipo), etiqueta, cepa: val(f, cols.cepa), bodega: val(f, cols.bodega), stock: n0(val(f, cols.stock)), repoCol: n0(val(f, cols.repo)) });
+    }
+    return marcarSkuUnicos(out);
+  });
+  // 1) lo que tiene SKU enseña su nombre  2) se reconoce cada fila
+  const todas = [...porConteo.flat(), ...tras];
+  todas.forEach((r) => { const v = R.porSku(r); if (v) R.aprender(r, v); });
+  // 3) cada conteo es copia del anterior: una fila sin SKU con el nombre viejo se reconoce por la misma fila
+  //    del conteo siguiente si coincide la cepa y la primera palabra de la etiqueta o la bodega
+  const primera = (s) => norm(s).split(' ')[0];
+  for (let k = porConteo.length - 1; k > 0; k--) {
+    const sig = new Map(porConteo[k].map((r) => [r.fila, r]));
+    for (const r of porConteo[k - 1]) {
+      if (R.resolver(r)) continue;
+      const o = sig.get(r.fila);
+      const v = o && R.resolver(o);
+      if (v && norm(o.cepa) === norm(r.cepa) && (primera(o.etiqueta) === primera(r.etiqueta) || (r.bodega && norm(o.bodega) === norm(r.bodega)))) R.aprender(r, v);
+    }
+  }
+  const info = new Map();
+  const claveDe = (r) => {
+    const v = R.resolver(r);
+    const key = v ? 'id:' + v.id : 'n:' + R.claves(r).claveTipo;
+    if (v && !info.has(key)) info.set(key, { vino_id: v.id, sku: skuDe(v.id), etiqueta: v.nombre, cepa: v.varietal || '', bodega: v.bodega || '', tipo: v.tipo || '', costo: num(v.costo), precio: num(v.precio_botella) });
+    if (!v && !info.has(key)) info.set(key, { vino_id: null, sku: r.sku || '', etiqueta: r.etiqueta, cepa: r.cepa, bodega: r.bodega, tipo: r.tipo, costo: 0, precio: 0, sinSistema: true });
+    return key;
+  };
+  todas.forEach((r) => { r.key = claveDe(r); });
+  repo.forEach((e) => {
+    const v = R.porSku({ sku: e.sku });
+    e.key = v ? claveDe({ sku: e.sku }) : null;
+    if (!e.key) avisos.push(`REPO fila ${e.fila}: el SKU "${e.sku || '(vacío)'}" no existe`);
+    else if (!e.fecha) avisos.push(`REPO fila ${e.fila}: falta la fecha (no se cuenta)`);
+    else if (!e.cantidad) avisos.push(`REPO fila ${e.fila}: falta la cantidad`);
+  });
+  const sumar = (m, k, q) => m.set(k, (m.get(k) || 0) + q);
+  const periodos = [];
+  for (let k = 1; k < conteos.length; k++) {
+    const desde = conteos[k - 1].fecha, hasta = conteos[k].fecha;
+    const ini = new Map(), fin = new Map(), rep = new Map(), tr = new Map();
+    porConteo[k - 1].forEach((r) => sumar(ini, r.key, r.stock));
+    porConteo[k].forEach((r) => sumar(fin, r.key, r.stock));
+    const enRango = (f) => f && f > desde && f <= hasta;
+    const reps = repo.filter((e) => e.key && enRango(e.fecha));
+    let repoFuente = null;
+    if (reps.length) { repoFuente = 'REPO'; reps.forEach((e) => sumar(rep, e.key, e.cantidad)); }
+    else if (porConteo[k].some((r) => r.repoCol)) { repoFuente = 'columna REPO de ' + conteos[k].title; porConteo[k].forEach((r) => r.repoCol && sumar(rep, r.key, r.repoCol)); }
+    tras.filter((t) => enRango(t.fecha)).forEach((t) => sumar(tr, t.key, signoTr * t.cantidad));
+    const keys = new Set([...ini.keys(), ...fin.keys(), ...rep.keys(), ...tr.keys()]);
+    const filas = [];
+    for (const key of keys) {
+      const a = ini.get(key) || 0, rp = rep.get(key) || 0, t = tr.get(key) || 0, b = fin.get(key) || 0;
+      if (!a && !rp && !t && !b) continue;
+      filas.push({ ...info.get(key), ini: a, repo: rp, traslados: t, fin: b, consumo: a + rp + t - b });
+    }
+    filas.sort((x, y) => y.consumo - x.consumo);
+    periodos.push({ desde, hasta, conteoDesde: conteos[k - 1].title, conteoHasta: conteos[k].title, repoFuente, filas });
+  }
+  // lo cargado después del último conteo entra en el próximo
+  const ult = conteos.length ? conteos[conteos.length - 1].fecha : null;
+  const pendiente = ult ? {
+    desde: ult,
+    repo: repo.filter((e) => e.key && e.fecha && e.fecha > ult).reduce((s, e) => s + e.cantidad, 0),
+    traslados: tras.filter((t) => t.fecha > ult).reduce((s, t) => s + signoTr * t.cantidad, 0),
+  } : null;
+  return {
+    local, conteos: conteos.map((c) => ({ titulo: c.title, fecha: c.fecha })), periodos, pendiente,
+    avisos: avisos.slice(0, 30), masAvisos: Math.max(0, avisos.length - 30),
+    planilla: `https://docs.google.com/spreadsheets/d/${libro.id}/edit`, libroId: libro.id,
+  };
+}
+
+// Escribe una pestaña generada por el sistema (CATALOGO, CONSUMO): se crea si no existe y se reemplaza su contenido.
+// Nunca se usa para pestañas que carga la gente.
+async function escribirPestana(id, titulo, rows) {
+  const sheets = sheetsClient();
+  const meta = await sheets.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties(sheetId,title,gridProperties)' });
+  const p = meta.data.sheets.map((s) => s.properties).find((x) => x.title === titulo);
+  const ncol = Math.max(5, ...rows.map((r) => r.length));
+  const reqs = [];
+  if (!p) {
+    reqs.push({ addSheet: { properties: { title: titulo, gridProperties: { rowCount: rows.length + 50, columnCount: ncol, frozenRowCount: 1 } } } });
+  } else {
+    const g = p.gridProperties || {};
+    if ((g.rowCount || 0) < rows.length) reqs.push({ appendDimension: { sheetId: p.sheetId, dimension: 'ROWS', length: rows.length - (g.rowCount || 0) + 50 } });
+    if ((g.columnCount || 0) < ncol) reqs.push({ appendDimension: { sheetId: p.sheetId, dimension: 'COLUMNS', length: ncol - (g.columnCount || 0) } });
+  }
+  if (reqs.length) await sheets.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests: reqs } });
+  const rango = `'${titulo.replace(/'/g, "''")}'`;
+  await sheets.spreadsheets.values.clear({ spreadsheetId: id, range: rango });
+  await sheets.spreadsheets.values.update({ spreadsheetId: id, range: `${rango}!A1`, valueInputOption: 'RAW', requestBody: { values: rows } });
+  return rows.length - 1;
+}
+// Pestaña CATALOGO: todos los SKU del sistema, para que la pestaña REPO complete el nombre sola.
+async function escribirCatalogo(id) {
+  const r = await pool.query('SELECT id, nombre, varietal, bodega, tipo FROM vinos ORDER BY id');
+  return escribirPestana(id, 'CATALOGO', [
+    ['SKU', 'ETIQUETA', 'CEPA', 'BODEGA', 'TIPO'],
+    ...r.rows.map((v) => [skuDe(v.id), v.nombre || '', v.varietal || '', v.bodega || '', v.tipo || '']),
+  ]);
+}
+const fDMY = (f) => (f ? f.slice(8, 10) + '/' + f.slice(5, 7) + '/' + f.slice(0, 4) : '');
+
+app.get('/api/vinos/consumo-planillas', requireAdminOSocio, async (req, res) => {
+  try {
+    const out = await consumoPlanillas(String(req.query.local || ''));
+    delete out.libroId;
+    res.json(out);
+  } catch (err) {
+    console.error(err);
+    res.status(err.status || 500).json({ error: err.message || 'Error al calcular el consumo' });
+  }
+});
+
+// Escribe (o actualiza) la pestaña CONSUMO de la planilla de stock del local, con todos los períodos.
+app.post('/api/vinos/consumo-planillas/escribir', requireAdmin, async (req, res) => {
+  try {
+    const c = await consumoPlanillas(String((req.body && req.body.local) || ''));
+    const rows = [['DESDE', 'HASTA', 'SKU', 'ETIQUETA', 'CEPA', 'BODEGA', 'TIPO', 'STOCK INICIAL', 'REPOSICION', 'TRASLADOS', 'STOCK FINAL', 'CONSUMO', 'COSTO UNIT', 'CONSUMO A COSTO']];
+    for (const p of [...c.periodos].reverse()) {
+      for (const f of p.filas) {
+        rows.push([fDMY(p.desde), fDMY(p.hasta), f.sku, f.etiqueta, f.cepa, f.bodega, f.tipo, f.ini, f.repo, f.traslados, f.fin, f.consumo, f.costo || '', f.costo ? Math.round(f.consumo * f.costo) : '']);
+      }
+    }
+    const n = await escribirPestana(c.libroId, 'CONSUMO', rows);
+    res.json({ ok: true, filas: n, planilla: c.planilla });
+  } catch (err) {
+    console.error(err);
+    const code = err.code || (err.response && err.response.status);
+    res.status(err.status || 500).json({ error: code === 403 ? `No puedo escribir en la planilla: compartila como Editor con ${serviceAccountEmail() || 'la cuenta de servicio'}` : (err.message || 'Error al escribir la pestaña CONSUMO') });
   }
 });
 
