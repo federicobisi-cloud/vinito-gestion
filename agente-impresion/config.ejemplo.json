@@ -1,0 +1,11 @@
+{
+  "servidor": "https://vinito-gestion-production.up.railway.app",
+  "token": "PEGAR ACA EL VALOR DE CAJA_PRINT_TOKEN",
+  "local": "Wheelwright",
+  "intervalo_segundos": 3,
+  "ancho": 48,
+  "impresoras": {
+    "barra": { "tipo": "windows", "nombre_compartido": "COMANDERA" },
+    "cocina": { "tipo": "red", "ip": "192.168.0.100", "puerto": 9100 }
+  }
+}
