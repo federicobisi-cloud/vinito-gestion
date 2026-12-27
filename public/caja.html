@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vinito · Caja</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1E1A1A;--mut:#5F5753;--bg:#F6F3EE;--line:#EEE8E1;--wine:#7A1F35;--wineL:#F3E4E7;--ok:#3D4A22;--okL:#E6EBDD;--amb:#B45309;--ambL:#FDEBD3;--bad:#9A3412}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+button{font-family:inherit;cursor:pointer}button:disabled{cursor:not-allowed;opacity:.45}input,select{font-family:inherit}
+.h2{margin:0;font-family:'Space Grotesk',sans-serif;font-size:18px}
+.card{background:#fff;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.fld{min-height:44px;border:1px solid #DDD5CC;border-radius:10px;padding:0 12px;font-size:14px;width:100%;background:#fff;color:var(--ink)}
+.fs{min-height:34px;border:1px solid #DDD5CC;border-radius:8px;padding:0 8px;font-size:13px}
+.lbl{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;color:var(--mut)}
+.btn{min-height:44px;padding:0 18px;border-radius:10px;border:0;background:var(--ink);color:#fff;font-size:14px;font-weight:700}
+.btn.w{background:var(--wine)}.btn.big{min-height:52px;font-size:15px;border-radius:12px}
+.btn2{min-height:34px;padding:0 12px;border-radius:8px;border:1px solid #DDD5CC;background:#fff;color:var(--ink);font-size:13px;font-weight:600}
+.pill{min-height:38px;padding:0 14px;border-radius:999px;border:1.5px solid #DDD5CC;background:#fff;color:var(--ink);font-size:13px;font-weight:600}
+.pill.on{background:var(--ink);border-color:var(--ink);color:#fff}.pill.onw{background:var(--wine);border-color:var(--wine);color:#fff}.pill.ong{background:var(--ok);border-color:var(--ok);color:#fff}
+.t{border-collapse:separate;border-spacing:0;width:100%}.t th,.t td{border-bottom:1px solid var(--line);padding:8px 6px;font-size:13px;text-align:left}
+.t th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}.t tfoot td{border-top:2px solid var(--ink);font-weight:700;border-bottom:0}
+.r{text-align:right}.mut{color:var(--mut)}.note{font-size:12px;color:var(--mut);margin:0}
+.kpi{background:var(--bg);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:2px}.kpi b{font-family:'Space Grotesk',sans-serif;font-size:20px}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 18px;background:var(--ink);color:#F6F3EE}
+header nav{display:flex;gap:4px;background:#2E2826;padding:4px;border-radius:10px}
+header nav button{min-height:34px;padding:0 14px;border:0;border-radius:8px;font-size:13px;font-weight:600;background:transparent;color:#D9D2CB}
+header nav button.on{background:#F6F3EE;color:var(--ink)}
+.logo{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:24px;letter-spacing:-.03em}
+.wrap{display:flex;flex-wrap:wrap;gap:14px;padding:14px;align-items:flex-start}
+.plan{position:relative;width:100%;background:var(--bg);border-radius:12px;overflow:hidden}
+.mesa{position:absolute;border:1.5px solid #CFC6BC;background:#fff;color:var(--ink);border-radius:6px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;overflow:hidden}
+.mesa b{font-size:14px;line-height:1}.mesa small{font-size:9px;font-weight:600;line-height:1}
+.mesa.oc{background:var(--wine);border-color:var(--wine);color:#fff}.mesa.pre{background:var(--ambL);border-color:var(--amb);color:#5A2A05}.mesa.sel{outline:3px solid var(--ink);outline-offset:2px}
+.prods{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.prod{min-height:104px;border:1.5px solid #E6DFD7;border-radius:12px;background:#fff;padding:10px 12px;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;text-align:left;gap:6px;color:var(--ink)}
+.prod:hover:not(:disabled){border-color:var(--wine)}.prod .n{font-weight:600;font-size:14px;line-height:1.25}.prod .d{font-size:12px;color:var(--mut)}
+.tag{font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px}.tag.barra{background:var(--wineL);color:#5A1526}.tag.cocina{background:var(--okL);color:var(--ok)}
+.stock{font-size:11px;font-weight:700}.stock.low{color:var(--bad)}
+.line{display:flex;flex-direction:column;gap:6px;padding-bottom:8px;border-bottom:1px solid #F1ECE6}
+.qty{width:32px;height:32px;border-radius:8px;border:1px solid #DDD5CC;background:#fff;font-size:16px;color:var(--ink)}
+.modal{position:fixed;inset:0;background:rgba(30,26,26,.55);display:flex;align-items:center;justify-content:center;padding:16px;z-index:5;overflow-y:auto}
+.dlg{background:#fff;border-radius:16px;padding:22px;width:100%;max-width:540px;max-height:94vh;overflow-y:auto;display:flex;flex-direction:column;gap:14px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#F6F3EE;padding:13px 18px;border-radius:12px;font-size:14px;max-width:90vw;z-index:9;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.alert{font-size:14px;font-weight:600;padding:12px;border-radius:10px}.alert.bad{background:var(--wineL);color:#5A1526;border:1.5px solid var(--wine)}.alert.amb{background:var(--ambL);color:#5A2A05;border:1.5px solid var(--amb)}
+.dark{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--ink)}
+.seg{display:flex;flex-wrap:wrap;gap:4px;background:#F1ECE6;padding:4px;border-radius:10px}.seg button{flex:1 1 auto;min-height:34px;padding:0 8px;border:0;border-radius:8px;font-size:12px;font-weight:600;background:transparent;color:var(--mut)}.seg button.on{background:#fff;color:var(--ink)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script>
+const API = (location.pathname.startsWith('/administracion') ? '/administracion' : '') + '/api/caja';
+let S = null;            // estado del servidor
+const U = {              // estado de la pantalla
+  vista: 'salon', sector: null, sel: null, cat: null, q: '', pago: null, cierre: null, mover: false, moverA: '',
+  notaIdx: null, notaTxt: '', anularIdx: null, motivo: 'Error de carga', op: 'proveedor', opMonto: '', opDet: '', opMedio: 'Efectivo', franja: null,
+  admin: null, adminTab: 'productos', edProd: null,
+};
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => (n < 0 ? '− ' : '') + '$ ' + Math.abs(Math.round(n || 0)).toLocaleString('es-AR');
+const num = (v) => { const n = parseFloat(String(v == null ? '' : v).replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.')); return isNaN(n) ? 0 : n; };
+let tt;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => (t.hidden = true), 4200); }
+async function api(path, opts = {}) {
+  const r = await fetch(API + path, { method: opts.method || (opts.body ? 'POST' : 'GET'), headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && !path.startsWith('/login')) { S = null; render(); throw new Error(d.error || 'Sesión vencida'); }
+  if (!r.ok) throw new Error(d.error || 'Error');
+  return d;
+}
+async function act(fn, ok) { try { const r = await fn(); if (ok) toast(typeof ok === 'function' ? ok(r) : ok); await cargar(); return r; } catch (e) { toast(e.message); } }
+async function cargar() {
+  try { S = await api('/estado'); } catch (e) { S = null; }
+  if (S && S.mesas.length && (!U.sector || !S.mesas.some((m) => m.sector === U.sector))) U.sector = ordenSectores()[0];
+  if (S && (!U.sel || !S.mesas.some((m) => m.id === U.sel))) U.sel = (S.mesas.find((m) => m.sector === U.sector) || S.mesas[0] || {}).id;
+  render();
+}
+const ORDEN_SECT = ['Salón azul', 'Salón rojo', 'Salón', 'Barra', 'Vereda', 'Planta alta'];
+const ordenSectores = () => [...new Set(S.mesas.map((m) => m.sector))].sort((a, b) => (ORDEN_SECT.indexOf(a) + 1 || 99) - (ORDEN_SECT.indexOf(b) + 1 || 99));
+const cuentaDe = (mesaId) => S.cuentas.find((c) => c.mesa_id === mesaId);
+const mesaDe = (id) => S.mesas.find((m) => m.id === id) || { nombre: id };
+const esAdmin = () => S && S.usuario.rol === 'admin';
+
+// ---------- vistas ----------
+function vLogin() {
+  return `<div class="dark"><form class="card" style="width:100%;max-width:400px;padding:30px" onsubmit="login(event)">
+    <div><span class="logo" style="color:var(--wine)">vinito</span> <span class="mut">Caja</span></div>
+    <h1 style="margin:0;font-size:20px">Ingresá con tu usuario</h1>
+    <label class="lbl">Local<select class="fld" id="lLocal"><option>Wheelwright</option><option>Pichincha</option></select></label>
+    <label class="lbl">Usuario<input class="fld" id="lUser" autocomplete="username"></label>
+    <label class="lbl">Contraseña<input class="fld" id="lPass" type="password" autocomplete="current-password"></label>
+    <div id="lErr"></div>
+    <button class="btn w big" type="submit">Ingresar</button>
+    <p class="note">Cada local tiene su propio usuario de caja.</p></form></div>`;
+}
+async function login(e) {
+  e.preventDefault();
+  try { await api('/login', { body: { local: $('#lLocal').value, login: $('#lUser').value, password: $('#lPass').value } }); await cargar(); }
+  catch (err) { $('#lErr').innerHTML = `<div class="alert bad" role="alert">${esc(err.message)}</div>`; }
+}
+function vApertura() {
+  const t = S.turnos, pick = U.franja && t.some((x) => x.nombre === U.franja) ? U.franja : (t[0] || {}).nombre;
+  const u = S.ultimoCierre;
+  return `<div class="dark"><div class="card" style="width:100%;max-width:440px;padding:30px;gap:16px">
+    <span class="mut">Hola, ${esc(S.usuario.nombre)} · Vinito ${esc(S.local)}</span>
+    <h1 style="margin:0;font-family:'Space Grotesk';font-size:26px">Abrir turno</h1>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">${t.map((x) => `<button class="pill ${pick === x.nombre ? 'onw' : ''}" style="min-height:56px;border-radius:10px" onclick="U.franja='${esc(x.nombre)}';render()">${esc(x.nombre)}<br><small>${esc(x.horario || '')}</small></button>`).join('')}</div>
+    <div class="kpi"><span class="mut" style="font-size:13px;font-weight:600">Cambio inicial</span><b style="font-size:30px">${money(u ? u.cambio : 0)}</b>
+    <span class="note">${u ? `Se carga solo, desde el cierre del turno #${u.numero} (${esc(u.franja)}, cerrado por ${esc(u.por)}).` : 'Primer turno del local.'}</span></div>
+    <button class="btn w big" onclick="act(()=>api('/turnos/abrir',{body:{franja:'${esc(pick)}'}}),'Turno abierto')">Abrir turno</button>
+    <button class="btn2" style="border:0" onclick="salir()">Salir</button></div></div>`;
+}
+function vHeader() {
+  const navs = [['salon', 'Salón'], ['caja', 'Caja'], ...(esAdmin() ? [['config', 'Configuración']] : [])];
+  return `<header><div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px"><span class="logo">vinito</span>
+    <nav>${navs.map(([k, l]) => `<button class="${U.vista === k ? 'on' : ''}" onclick="ir('${k}')">${l}</button>`).join('')}</nav>
+    <span style="font-size:12px;color:#D9D2CB">Vinito ${esc(S.local)} · Turno #${S.turno.numero} · ${esc(S.turno.franja)}</span></div>
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:13px;color:#D9D2CB">
+    <span style="color:#F6F3EE;font-weight:600">${esc(S.usuario.nombre)}</span>
+    <button class="btn w" style="min-height:34px" onclick="abrirCierre()">Cerrar turno</button>
+    <button class="btn2" style="background:transparent;color:#F6F3EE;border-color:#5C5350" onclick="salir()">Salir</button></div></header>`;
+}
+function ir(v) { U.vista = v; if (v === 'config') cargarAdmin(); render(); }
+async function salir() { await api('/logout', { body: {} }).catch(() => {}); S = null; render(); }
+
+function vSalon() {
+  const sectores = ordenSectores();
+  const mesas = S.mesas.filter((m) => m.sector === U.sector);
+  const aspect = { 'Salón azul': .94, 'Salón rojo': 1.14, Barra: 2.6, Vereda: 1.8, 'Planta alta': 1.6 }[U.sector] || 1.4;
+  const planMesas = mesas.map((m) => {
+    const c = cuentaDe(m.id);
+    const cls = c ? (c.precuenta ? 'pre' : 'oc') : '';
+    const mini = !c ? m.lugares + 'p' : c.pagos.length ? 'pagando' : '$' + Math.round(c.total / 1000) + 'k';
+    return `<button class="mesa ${cls} ${U.sel === m.id ? 'sel' : ''}" aria-label="${esc(m.nombre)}" style="left:${m.x}%;top:${m.y}%;width:${m.w}%;height:${m.h}%;border-radius:${m.redonda ? '999px' : '6px'}" onclick="U.sel='${m.id}';U.mover=false;render()"><b style="font-size:${m.corto.length > 3 ? 11 : 14}px">${esc(m.corto)}</b><small>${mini}</small></button>`;
+  }).join('');
+  return `<div class="wrap">
+  <section class="card" style="flex:1 1 360px;max-width:520px;min-width:300px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2">Mesas · ${esc(S.local)}</h2><span class="mut" style="font-size:12px">${mesas.length} mesas · ${mesas.reduce((a, m) => a + m.lugares, 0)} lugares</span></div>
+    <div class="seg">${sectores.map((s) => `<button class="${U.sector === s ? 'on' : ''}" onclick="U.sector='${esc(s)}';render()">${esc(s)}</button>`).join('')}</div>
+    <div class="plan" style="aspect-ratio:${aspect}">${planMesas}</div>
+    <div style="display:flex;gap:12px;font-size:12px" class="mut"><span>□ Libre</span><span style="color:var(--wine)">■ Ocupada</span><span style="color:var(--amb)">■ Precuenta</span></div>
+  </section>
+  ${vCarta()}
+  ${vComanda()}
+  </div>`;
+}
+function itemsCarta() {
+  const out = [];
+  S.carta.vinos.forEach((v) => {
+    const nom = v.nombre + (v.varietal && !v.nombre.toLowerCase().includes(String(v.varietal).toLowerCase()) ? ' ' + v.varietal : '');
+    if (v.precio_copa > 0) out.push({ cat: 'Vinos por copa', tipo: 'vino_copa', id: v.id, nombre: nom, det: 'Copa · ' + (v.tipo || ''), precio: v.precio_copa, destino: 'barra', ok: v.copa_ok,
+      stock: v.copa_ok ? (v.copas_abiertas ? v.copas_abiertas + ' copas abiertas · ' : '') + v.stock + ' bot.' : 'Agotado', low: !v.copa_ok });
+    out.push({ cat: 'Botellas', tipo: 'vino_botella', id: v.id, nombre: nom, det: (v.tipo || '') + (v.bodega ? ' · ' + v.bodega : ''), precio: v.precio_botella, destino: 'barra',
+      ok: v.botella_ok, stock: v.botella_ok ? 'Quedan ' + v.stock : 'Agotado', low: !v.botella_ok || v.stock <= 2 });
+  });
+  S.carta.productos.forEach((p) => out.push({ cat: p.categoria, tipo: 'producto', id: p.id, nombre: p.nombre, det: p.detalle || '', precio: p.precio, destino: p.destino, ok: true }));
+  return out;
+}
+function vCarta() {
+  const todos = itemsCarta();
+  const cats = [...new Set(todos.map((i) => i.cat))];
+  if (!U.cat || !cats.includes(U.cat)) U.cat = cats[0];
+  const q = U.q.trim().toLowerCase();
+  const lista = (q ? todos.filter((i) => (i.nombre + ' ' + i.det).toLowerCase().includes(q)) : todos.filter((i) => i.cat === U.cat))
+    .sort((a, b) => (b.ok - a.ok));
+  return `<section class="card" style="flex:999 1 320px;min-width:0">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><h2 class="h2">Productos</h2>
+    <input class="fld" style="flex:0 1 280px;min-height:40px" placeholder="Buscar producto…" aria-label="Buscar producto" value="${esc(U.q)}" oninput="U.q=this.value;renderKeep(this)"></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">${cats.map((c) => `<button class="pill ${!q && U.cat === c ? 'on' : ''}" onclick="U.cat='${esc(c)}';U.q='';render()">${esc(c)}</button>`).join('')}</div>
+    <div class="prods">${lista.map((i) => `<button class="prod" ${i.ok ? '' : 'disabled'} onclick="agregar('${i.tipo}',${i.id})">
+      <span style="display:flex;flex-direction:column;gap:2px"><span class="n">${esc(i.nombre)}</span><span class="d">${esc(i.det)}</span>${i.stock ? `<span class="stock ${i.low ? 'low' : ''}">${esc(i.stock)}</span>` : ''}</span>
+      <span style="display:flex;width:100%;justify-content:space-between;align-items:center"><b>${money(i.precio)}</b><span class="tag ${i.destino}">${i.destino === 'barra' ? 'Barra' : 'Cocina'}</span></span></button>`).join('') || '<p class="note">Sin productos.</p>'}</div>
+  </section>`;
+}
+function renderKeep(el) { const pos = el.selectionStart; render(); const n = document.querySelector('input[aria-label="Buscar producto"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
+async function agregar(tipo, id) {
+  const m = U.sel; let c = cuentaDe(m);
+  try {
+    const cid = c ? c.id : (await api('/cuentas', { body: { mesa_id: m } })).cuenta_id;
+    await api(`/cuentas/${cid}/items`, { body: { tipo, ref_id: id, cantidad: 1 } });
+    await cargar();
+  } catch (e) { toast(e.message); cargar(); }
+}
+function vComanda() {
+  const m = mesaDe(U.sel), c = cuentaDe(U.sel);
+  const pend = c ? c.items.filter((i) => !i.enviado).reduce((a, i) => a + i.cantidad, 0) : 0;
+  const otras = S.mesas.filter((x) => x.id !== U.sel);
+  const lineas = c ? c.items.map((it, i) => `<div class="line">
+    <div style="display:flex;align-items:center;gap:10px">
+      ${it.enviado ? `<b style="min-width:36px">${it.cantidad} ×</b>` : `<span style="display:flex;align-items:center;gap:4px"><button class="qty" aria-label="Restar uno" onclick="cant(${it.id},${it.cantidad - 1})">−</button><b style="min-width:18px;text-align:center">${it.cantidad}</b><button class="qty" aria-label="Sumar uno" onclick="cant(${it.id},${it.cantidad + 1})">+</button></span>`}
+      <span style="flex:1;min-width:0;display:flex;flex-direction:column"><span style="font-weight:600;font-size:14px">${esc(it.nombre)}</span>
+      <span style="font-size:11px;color:${it.enviado ? 'var(--mut)' : 'var(--bad)'}">${it.destino === 'barra' ? 'Barra' : 'Cocina'} · ${it.enviado ? 'enviado' : 'sin enviar'}</span>
+      ${it.nota ? `<span style="font-size:12px;color:var(--wine);font-weight:600">Nota: ${esc(it.nota)}</span>` : ''}</span>
+      <b style="font-size:14px">${money(it.precio * it.cantidad)}</b></div>
+    <div style="display:flex;justify-content:flex-end;gap:6px">${it.enviado ? `<button class="btn2" style="color:var(--bad)" onclick="U.anularIdx=${it.id};U.notaIdx=null;render()">Anular</button>` : `<button class="btn2" onclick="U.notaIdx=${it.id};U.notaTxt=${esc(JSON.stringify(it.nota || ''))};U.anularIdx=null;render()">${it.nota ? 'Editar nota' : 'Agregar nota'}</button>`}</div>
+    ${U.notaIdx === it.id ? `<div style="display:flex;gap:6px"><input class="fs" style="flex:1" id="notaIn" placeholder="Ej.: sin sal, punto jugoso, sin hielo" value="${esc(U.notaTxt)}"><button class="btn2" style="background:var(--ink);color:#fff" onclick="guardarNota(${it.id})">Guardar</button></div>` : ''}
+    ${U.anularIdx === it.id ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--wineL);border-radius:10px;padding:8px"><b style="font-size:12px;color:#5A1526">Motivo</b>
+      <select class="fs" id="motivoIn" style="flex:1 1 150px">${S.motivos.map((x) => `<option>${esc(x)}</option>`).join('')}</select>
+      <button class="btn2" style="background:var(--wine);color:#fff;border-color:var(--wine)" onclick="anular(${it.id})">Anular</button><button class="btn2" onclick="U.anularIdx=null;render()">No</button></div>` : ''}
+  </div>`).join('') : '';
+  const dRow = (k, cur) => [0, 10, 15, 20, 25].map((v) => `<button class="pill ${cur === v ? 'ong' : ''}" style="min-height:32px;padding:0 10px" onclick="desc('${k}',${v})">${v ? v + '%' : '—'}</button>`).join('');
+  return `<aside class="card" style="flex:1 1 320px;max-width:420px;min-width:300px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">${esc(m.nombre)}</h2>
+    <span class="tag ${c ? 'barra' : ''}" style="background:${c ? (c.precuenta ? 'var(--ambL)' : 'var(--wineL)') : '#F1ECE6'}">${c ? (c.precuenta ? 'Precuenta' : 'Ocupada') : 'Libre'}</span></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><span class="mut" style="font-size:12px">${c ? 'Comanda #' + c.numero + ' · ' : ''}${m.lugares || ''} lugares</span>
+    ${c ? `<span style="display:flex;align-items:center;gap:6px;font-size:12px" class="mut">Cubiertos <button class="qty" aria-label="Restar cubierto" onclick="cubiertos(${c.cubiertos - 1})">−</button><b style="color:var(--ink)">${c.cubiertos || '—'}</b><button class="qty" aria-label="Sumar cubierto" onclick="cubiertos(${c.cubiertos + 1})">+</button></span>` : ''}</div>
+    ${c ? `<div style="display:flex;flex-direction:column;gap:8px"><button class="btn2" style="align-self:flex-start" onclick="U.mover=!U.mover;render()">${U.mover ? 'Cancelar' : 'Mover o unir mesa'}</button>
+      ${U.mover ? `<div style="display:flex;gap:6px;background:var(--bg);padding:8px;border-radius:10px"><select class="fs" id="moverIn" style="flex:1"><option value="">Elegí la mesa de destino</option>${otras.map((x) => `<option value="${x.id}">${esc(x.nombre)}${cuentaDe(x.id) ? ' · ocupada (se unen)' : ' · libre'}</option>`).join('')}</select><button class="btn2" style="background:var(--ink);color:#fff" onclick="mover()">Confirmar</button></div>` : ''}</div>` : ''}
+    <div style="border-top:1px solid var(--line)"></div>
+    ${c && c.items.length ? `<div style="display:flex;flex-direction:column;gap:8px">${lineas}</div>
+      <div style="background:var(--bg);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px"><b style="font-size:13px">Descuentos de la mesa</b>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="mut" style="width:46px;font-size:12px">Vinos</span>${dRow('desc_vinos', c.desc_vinos)}</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="mut" style="width:46px;font-size:12px">Resto</span>${dRow('desc_resto', c.desc_resto)}</div></div>`
+      : `<div style="padding:30px 10px;text-align:center;border:1.5px dashed #DDD5CC;border-radius:12px" class="mut">Mesa libre. Tocá un producto para abrirla.</div>`}
+    ${c ? `<div style="display:flex;flex-direction:column;gap:5px;font-size:13px">
+      <div style="display:flex;justify-content:space-between" class="mut"><span>Vinos</span><span>${money(c.vinos)}</span></div>
+      <div style="display:flex;justify-content:space-between" class="mut"><span>Resto del consumo</span><span>${money(c.resto)}</span></div>
+      ${c.desc_vinos ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento vinos (${c.desc_vinos}%)</span><span>${money(-c.desc_vinos_monto)}</span></div>` : ''}
+      ${c.desc_resto ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento resto (${c.desc_resto}%)</span><span>${money(-c.desc_resto_monto)}</span></div>` : ''}
+      ${c.pagado ? `<div style="display:flex;justify-content:space-between;font-weight:600"><span>Ya pagado</span><span>${money(c.pagado)}</span></div>` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><b>Total</b><b style="font-family:'Space Grotesk';font-size:28px">${money(c.total)}</b></div></div>
+      <button class="btn big" ${pend ? '' : 'disabled'} onclick="enviar()">Enviar comanda a barra / cocina${pend ? ' (' + pend + ')' : ''}</button>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <button class="btn big" style="background:var(--ambL);color:#5A2A05;border:1.5px solid var(--amb)" onclick="precuenta()">Precuenta</button>
+        <button class="btn w big" ${pend || !c.items.length ? 'disabled' : ''} onclick="abrirPago()">Cobrar</button></div>` : ''}
+  </aside>`;
+}
+const cuentaSel = () => cuentaDe(U.sel);
+const cant = (id, n) => act(() => api('/items/' + id, { method: 'PATCH', body: { cantidad: n } }));
+const guardarNota = (id) => { const v = $('#notaIn').value; U.notaIdx = null; act(() => api('/items/' + id, { method: 'PATCH', body: { nota: v } })); };
+const anular = (id) => { const mo = $('#motivoIn').value; U.anularIdx = null; act(() => api('/items/' + id + '/anular', { body: { motivo: mo } }), 'Ítem anulado. Queda registrado para los socios.'); };
+const desc = (k, v) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { [k]: v } }));
+const cubiertos = (n) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { cubiertos: Math.max(0, n) } }));
+const precuenta = () => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { precuenta: true } }), 'Precuenta impresa');
+const enviar = () => act(() => api('/cuentas/' + cuentaSel().id + '/enviar', { body: {} }),
+  (r) => `Comanda #${r.comanda} enviada → ${[r.barra && 'Barra: ' + r.barra, r.cocina && 'Cocina: ' + r.cocina, r.notas && r.notas + (r.notas === 1 ? ' nota' : ' notas')].filter(Boolean).join(' · ')}`);
+const mover = () => { const to = $('#moverIn').value; if (!to) return; U.mover = false; act(async () => { const r = await api('/cuentas/' + cuentaSel().id + '/mover', { body: { mesa_id: to } }); U.sel = to; U.sector = mesaDe(to).sector; return r; }, (r) => r.unida ? 'Mesas unidas' : 'Mesa movida'); };
+
+// ---------- cobro ----------
+function abrirPago() { const c = cuentaSel(); U.pago = { medio: 'Efectivo', partes: c.pagos.length ? Math.max(2, c.pagos.length + 1) : 1, cub: c.cubiertos || 0, cubOk: !!c.pagos.length, comp: 'B', cuit: '', interno: false, persona: '' }; render(); }
+function vPago() {
+  const c = cuentaSel(), p = U.pago, m = mesaDe(U.sel);
+  const k = c.pagos.length + 1, parte = p.partes > 1 ? (k >= p.partes ? c.total - c.pagado : Math.round(c.total / p.partes)) : c.total - c.pagado;
+  const precargados = c.cubiertos > 0 && !c.pagos.length;
+  const listo = p.interno ? !!p.persona : p.cub >= 1 && (!precargados || p.cubOk);
+  const personas = [...S.socios.map((x) => ['Socio', x]), ...S.personal.map((x) => ['Empleado', x.nombre])];
+  return `<div class="modal"><div class="dlg" role="dialog" aria-label="Cobrar">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:22px">${p.interno ? 'Consumo interno · ' : 'Cobrar '}${esc(m.nombre)}</h2><b style="font-family:'Space Grotesk';font-size:26px">${money(p.interno ? c.total : parte)}</b></div>
+    ${(c.desc_vinos_monto + c.desc_resto_monto) ? `<div style="background:var(--okL);color:var(--ok);padding:8px 12px;border-radius:10px;font-size:13px">Incluye descuentos por ${money(c.desc_vinos_monto + c.desc_resto_monto)}</div>` : ''}
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[...S.medios, 'Consumo interno'].map((x) => `<button class="pill ${(x === 'Consumo interno' ? p.interno : !p.interno && p.medio === x) ? 'onw' : ''}" style="border-radius:10px;min-height:48px" ${x === 'Consumo interno' && c.pagos.length ? 'disabled' : ''} onclick="${x === 'Consumo interno' ? 'U.pago.interno=true' : `U.pago.interno=false;U.pago.medio='${x}'`};render()">${x}</button>`).join('')}</div>
+    ${p.interno ? `<label class="lbl">¿Quién consume?<select class="fld" onchange="U.pago.persona=this.value;render()"><option value="">Elegí socio o empleado</option>${personas.map(([t, n]) => `<option value="${esc(t + '|' + n)}" ${p.persona === t + '|' + n ? 'selected' : ''}>${esc(n)} · ${t}</option>`).join('')}</select></label>
+      <div class="note" style="background:var(--bg);padding:10px;border-radius:10px">No suma a las ventas ni entra a la caja. Queda en el reporte de los socios a precio de carta.</div>` : `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--bg);border-radius:10px;padding:10px">
+      <span style="display:flex;flex-direction:column"><b style="font-size:13px">Dividir en partes iguales</b><span class="note">${p.partes > 1 ? `Parte ${k} de ${p.partes} · total ${money(c.total)}${c.pagado ? ' · ya cobrado ' + money(c.pagado) : ''}` : 'Paga uno solo. Subí el número para dividir.'}</span></span>
+      <span style="display:flex;align-items:center;gap:6px"><button class="qty" aria-label="Menos partes" onclick="U.pago.partes=Math.max(${Math.max(1, k)},U.pago.partes-1);render()">−</button><b>${p.partes}</b><button class="qty" aria-label="Más partes" onclick="U.pago.partes=Math.min(10,U.pago.partes+1);render()">+</button></span></div>
+    <div style="display:flex;flex-direction:column;gap:8px"><b style="font-size:13px" class="mut">Cubiertos</b>
+      ${precargados ? `<div class="alert amb" role="alert">El mozo cargó ${c.cubiertos} ${c.cubiertos === 1 ? 'cubierto' : 'cubiertos'}. ¿Es correcto?</div>` : ''}
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="qty" style="width:48px;height:48px" aria-label="Restar cubierto" onclick="U.pago.cub=Math.max(0,U.pago.cub-1);U.pago.cubOk=true;render()">−</button>
+      <b style="font-family:'Space Grotesk';font-size:28px;min-width:40px;text-align:center">${p.cub}</b>
+      <button class="qty" style="width:48px;height:48px" aria-label="Sumar cubierto" onclick="U.pago.cub++;U.pago.cubOk=true;render()">+</button>
+      ${precargados ? `<button class="pill ${p.cubOk ? 'ong' : ''}" style="min-height:48px;border-radius:10px" onclick="U.pago.cubOk=true;render()">${p.cubOk ? 'Confirmado' : 'Sí, es correcto'}</button>` : ''}</div>
+      ${!listo ? `<span style="font-size:12px;font-weight:600;color:var(--bad)">${p.cub < 1 ? 'Cargá la cantidad de personas de la mesa para poder cobrar.' : 'Confirmá o corregí los cubiertos para poder cobrar.'}</span>` : ''}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['B', 'Ticket B', 'Consumidor final'], ['A', 'Factura A', 'Con CUIT']].map(([v, l, d]) => `<button class="pill ${p.comp === v ? 'on' : ''}" style="border-radius:10px;min-height:54px" onclick="U.pago.comp='${v}';render()">${l}<br><small>${d}</small></button>`).join('')}</div>
+    ${p.comp === 'A' ? `<label class="lbl">CUIT del cliente<input class="fld" placeholder="30-00000000-0" value="${esc(p.cuit)}" onchange="U.pago.cuit=this.value"></label>` : ''}`}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn big" style="background:#fff;color:var(--ink);border:1.5px solid #DDD5CC" onclick="U.pago=null;render()">Cancelar</button>
+    <button class="btn w big" ${listo ? '' : 'disabled'} onclick="confirmarPago()">${p.interno ? 'Registrar consumo interno' : p.partes > 1 ? `Cobrar parte ${k} de ${p.partes}` : 'Confirmar y emitir'}</button></div>
+  </div></div>`;
+}
+async function confirmarPago() {
+  const c = cuentaSel(), p = U.pago;
+  try {
+    if (p.interno) {
+      const [tipo, persona] = p.persona.split('|');
+      await api('/cuentas/' + c.id + '/interno', { body: { tipo, persona } });
+      U.pago = null; toast('Consumo interno de ' + persona + ' registrado');
+    } else {
+      const r = await api('/cuentas/' + c.id + '/pagar', { body: { medio: p.medio, partes: p.partes, cubiertos: p.cub, comprobante: p.comp, cuit: p.cuit } });
+      if (r.cerrada) { U.pago = null; toast(mesaDe(U.sel).nombre + ' cobrada: ' + money(r.total) + (r.partes > 1 ? ' en ' + r.partes + ' partes' : ' · ' + p.medio)); }
+      else toast(`Parte ${r.parte} de ${r.partes} cobrada: ${money(r.monto)} · ${p.medio}`);
+    }
+    await cargar();
+  } catch (e) { toast(e.message); }
+}
+
+// ---------- caja ----------
+function vCaja() {
+  const ops = S.operaciones, o = ops[U.op];
+  const movs = S.movimientos;
+  return `<div class="wrap">
+  <div style="flex:1 1 360px;max-width:460px;display:flex;flex-direction:column;gap:14px">
+  <section class="card"><h2 class="h2">Nueva operación</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">${Object.entries(ops).map(([k, v]) => `<button class="pill ${U.op === k ? (v.signo > 0 ? 'ong' : 'onw') : ''}" onclick="U.op='${k}';render()">${v.nombre}</button>`).join('')}</div>
+    <span style="font-size:12px;font-weight:600;color:${o.signo > 0 ? 'var(--ok)' : 'var(--bad)'}">${o.signo > 0 ? 'Suma a la caja' : 'Resta de la caja'}</span>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="lbl">Monto<input class="fld" id="opMonto" inputmode="numeric" placeholder="0"></label>
+    <label class="lbl">Medio<select class="fld" id="opMedio"><option>Efectivo</option><option>Transferencia</option></select></label></div>
+    <label class="lbl">Detalle<input class="fld" id="opDet" placeholder="Proveedor y comprobante, socio, empleado, motivo…"></label>
+    <button class="btn big" onclick="registrarOp()">Registrar operación</button></section>
+  </div>
+  <section class="card" style="flex:999 1 480px;min-width:0"><h2 class="h2">Movimientos del turno #${S.turno.numero}</h2>
+    <div style="overflow-x:auto"><table class="t" style="min-width:560px"><thead><tr><th>Hora</th><th>Operación</th><th>Detalle</th><th>Medio</th><th>Usuario</th><th class="r">Monto</th></tr></thead><tbody>
+    ${movs.slice().reverse().map((m) => `<tr><td class="mut">${new Date(m.created_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</td><td><b>${esc(m.nombre)}</b></td><td>${esc(m.detalle || '—')}</td><td>${esc(m.medio)}</td><td>${esc(m.usuario)}</td><td class="r" style="font-weight:700;color:${m.signo > 0 ? 'var(--ok)' : 'var(--bad)'}">${money(m.signo * m.monto)}</td></tr>`).join('')}
+    </tbody></table></div></section></div>`;
+}
+function registrarOp() {
+  const monto = $('#opMonto').value, medio = $('#opMedio').value, detalle = $('#opDet').value;
+  act(() => api('/movimientos', { body: { tipo: U.op, monto, medio, detalle } }), S.operaciones[U.op].nombre + ' registrado');
+}
+
+// ---------- cierre (arqueo a ciegas) ----------
+function abrirCierre() { U.cierre = { b: {}, monedas: '', deja: '' }; render(); }
+function vCierre() {
+  const abiertas = S.cuentas.map((c) => mesaDe(c.mesa_id).nombre);
+  const fr = S.turnos.find((t) => t.nombre === S.turno.franja) || {};
+  const bloqueado = abiertas.length && !fr.pasa_mesas;
+  const z = U.cierre, total = S.billetes.reduce((a, d) => a + d * (parseInt(z.b[d]) || 0), 0) + num(z.monedas);
+  return `<div class="modal"><div class="dlg" role="dialog" aria-label="Cierre de turno">
+    <h2 class="h2" style="font-size:22px">Cerrar turno #${S.turno.numero} · ${esc(S.turno.franja)}</h2>
+    ${bloqueado ? `<div class="alert bad" role="alert">No se puede cerrar: ${abiertas.length === 1 ? 'queda 1 mesa sin cobrar' : 'quedan ' + abiertas.length + ' mesas sin cobrar'} (${esc(abiertas.join(', '))}). Cobrá todas las mesas para poder cerrar.</div>` : `
+    ${abiertas.length ? `<div class="alert amb">${abiertas.length === 1 ? 'Queda 1 mesa abierta' : 'Quedan ' + abiertas.length + ' mesas abiertas'} (${esc(abiertas.join(', '))}): pasan al turno siguiente.</div>` : ''}
+    <div><b>Arqueo de efectivo</b><p class="note">Contá la caja y cargá cuántos billetes hay de cada valor.</p></div>
+    <table class="t"><thead><tr><th>Billete</th><th>Cantidad</th><th class="r">Subtotal</th></tr></thead><tbody>
+    ${S.billetes.map((d) => `<tr><td><b>${money(d)}</b></td><td><input class="fs" style="width:90px" inputmode="numeric" placeholder="0" value="${esc(z.b[d] || '')}" oninput="U.cierre.b[${d}]=this.value.replace(/\\D/g,'');document.getElementById('st${d}').textContent=(parseInt(this.value)||0)?'${'$'} '+(${d}*(parseInt(this.value)||0)).toLocaleString('es-AR'):'—';totCierre()"></td><td class="r" id="st${d}">${parseInt(z.b[d]) ? money(d * parseInt(z.b[d])) : '—'}</td></tr>`).join('')}
+    <tr><td><b>Monedas y otros</b></td><td><input class="fs" style="width:90px" inputmode="numeric" placeholder="$ 0" value="${esc(z.monedas)}" oninput="U.cierre.monedas=this.value;totCierre()"></td><td></td></tr></tbody>
+    <tfoot><tr><td>Total contado</td><td></td><td class="r" id="totCont">${money(total)}</td></tr></tfoot></table>
+    <label class="lbl">Cambio que queda para el próximo turno<input class="fld" inputmode="numeric" value="${esc(z.deja)}" placeholder="${S.cambioSugerido || ''}" oninput="U.cierre.deja=this.value"></label>
+    <p class="note" style="background:var(--bg);padding:10px;border-radius:10px">Al cerrar, el reporte del turno se envía por mail a los socios.</p>`}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn big" style="background:#fff;color:var(--ink);border:1.5px solid #DDD5CC" onclick="U.cierre=null;render()">${bloqueado ? 'Volver a cobrar' : 'Cancelar'}</button>
+    <button class="btn w big" ${bloqueado ? 'disabled' : ''} onclick="cerrarTurno()">Cerrar turno</button></div></div></div>`;
+}
+function totCierre() { const z = U.cierre, t = S.billetes.reduce((a, d) => a + d * (parseInt(z.b[d]) || 0), 0) + num(z.monedas); document.getElementById('totCont').textContent = money(t); }
+async function cerrarTurno() {
+  const z = U.cierre;
+  try { const r = await api('/turnos/cerrar', { body: { billetes: z.b, monedas: z.monedas, cambio_deja: z.deja } }); U.cierre = null; toast('Turno #' + r.numero + ' cerrado. El reporte se envía por mail a los socios.'); await cargar(); }
+  catch (e) { toast(e.message); }
+}
+
+// ---------- configuración (admin) ----------
+async function cargarAdmin() { try { U.admin = await api('/admin/config'); } catch (e) { toast(e.message); } render(); }
+function vConfig() {
+  const A = U.admin;
+  if (!A) return '<div class="wrap"><p class="note">Cargando…</p></div>';
+  const tabs = [['productos', 'Productos de cocina y barra'], ['vinos', 'Vinos'], ['usuarios', 'Usuarios de caja'], ['general', 'Caja, turnos y mails']];
+  let body = '';
+  if (U.adminTab === 'productos') {
+    const e = U.edProd;
+    body = `<section class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2 class="h2">Productos de cocina y barra</h2><button class="btn" onclick="U.edProd={categoria:'Tapas',destino:'cocina',activo:true};render()">Nuevo producto</button></div>
+      <p class="note">Los vinos no se cargan acá: salen de las planillas de costos de cada local.</p>
+      ${e ? `<div style="background:var(--bg);border-radius:12px;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px">
+        <label class="lbl">Nombre<input class="fld" id="pN" value="${esc(e.nombre || '')}"></label><label class="lbl">Detalle<input class="fld" id="pD" value="${esc(e.detalle || '')}"></label>
+        <label class="lbl">Categoría<input class="fld" id="pC" value="${esc(e.categoria || '')}" list="cats"></label><datalist id="cats">${[...new Set(A.productos.map((p) => p.categoria))].map((c) => `<option>${esc(c)}</option>`).join('')}</datalist>
+        <label class="lbl">Sale por<select class="fld" id="pS"><option value="cocina" ${e.destino === 'cocina' ? 'selected' : ''}>Cocina</option><option value="barra" ${e.destino === 'barra' ? 'selected' : ''}>Barra</option></select></label>
+        <label class="lbl">Precio<input class="fld" id="pP" value="${esc(e.precio || '')}" inputmode="numeric"></label><label class="lbl">Costo<input class="fld" id="pK" value="${esc(e.costo || '')}" inputmode="numeric"></label>
+        <label class="lbl">Local<select class="fld" id="pL"><option value="">Los dos</option>${A.locales.map((l) => `<option ${e.local === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="lbl">Estado<select class="fld" id="pA"><option value="1">Activo</option><option value="0" ${e.activo === false ? 'selected' : ''}>Pausado</option></select></label>
+        <div style="display:flex;gap:8px;align-items:flex-end"><button class="btn" onclick="guardarProd()">Guardar</button><button class="btn2" onclick="U.edProd=null;render()">Cancelar</button></div></div>` : ''}
+      <div style="overflow-x:auto"><table class="t" style="min-width:640px"><thead><tr><th>Producto</th><th>Categoría</th><th>Sale por</th><th>Local</th><th class="r">Precio</th><th class="r">Costo</th><th class="r">Margen</th><th></th></tr></thead><tbody>
+      ${A.productos.map((p, i) => `<tr style="opacity:${p.activo ? 1 : .5}"><td><b>${esc(p.nombre)}</b><br><span class="mut" style="font-size:12px">${esc(p.detalle || '')}</span></td><td>${esc(p.categoria)}</td><td>${p.destino === 'barra' ? 'Barra' : 'Cocina'}</td><td>${esc(p.local || 'Los dos')}</td><td class="r">${money(p.precio)}</td><td class="r">${money(p.costo)}</td><td class="r">${p.precio ? Math.round((p.precio - p.costo) / p.precio * 100) + '%' : '—'}</td><td><button class="btn2" onclick="U.edProd=U.admin.productos[${i}];render()">Editar</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;border-top:1px solid var(--line);padding-top:12px"><b style="width:100%">Aumento de precios</b>
+        <label class="lbl">Categoría<select class="fld" id="auC"><option value="">Todas</option>${[...new Set(A.productos.map((p) => p.categoria))].map((c) => `<option>${esc(c)}</option>`).join('')}</select></label>
+        <label class="lbl">Aumento %<input class="fld" id="auP" style="width:100px" inputmode="decimal"></label>
+        <label style="display:flex;gap:6px;align-items:center;min-height:44px;font-size:14px"><input type="checkbox" id="auR" checked> Redondear a $500 hacia arriba</label>
+        <button class="btn" onclick="aumento()">Aplicar</button></div></section>`;
+  } else if (U.adminTab === 'vinos') {
+    body = `<section class="card"><h2 class="h2">Vinos en la caja</h2>
+      <p style="margin:0;font-size:14px">La caja toma los vinos de <b>VINOS VINITO WHEELWRIGHT costos</b> y <b>VINOS VINITO PICHINCHA costos</b> (la misma sincronización de VINITO gestión): nombre, precio de carta y costo. Se venden por botella mientras quede stock en el local; cuando llegan a 0 quedan como <b>Agotado</b> y no se pueden comandar. Un vino se ofrece por copa si tiene <b>precio por copa</b> cargado en VINITO gestión.</p>
+      <p style="margin:0;font-size:14px">Los traslados de la planilla <b>vinos de wheel a Pich</b> se pasan solos cada 15 minutos: baja en Wheelwright y alta en Pichincha. Si Pichincha no tenía ese vino, se agrega a su carta y a su planilla de costos con el mismo precio. Se toman los traslados desde el <b>${esc(A.config.traslados_desde || '—')}</b>.</p>
+      <div><button class="btn" onclick="act(()=>api('/admin/traslados/sincronizar',{body:{}}),(r)=>r.error||('Traslados: '+r.aplicados+' pasados al stock'+(r.nuevosEnPichincha&&r.nuevosEnPichincha.length?' · nuevos en Pichincha: '+r.nuevosEnPichincha.join(', '):'')+(r.errorPlanilla?' · '+r.errorPlanilla:'')))">Sincronizar traslados ahora</button></div></section>`;
+  } else if (U.adminTab === 'usuarios') {
+    body = `<section class="card"><h2 class="h2">Usuarios de caja</h2>
+      <table class="t"><thead><tr><th>Nombre</th><th>Usuario</th><th>Local</th><th>Rol</th><th>Estado</th></tr></thead><tbody>
+      ${A.usuarios.map((u) => `<tr><td><b>${esc(u.nombre)}</b></td><td>${esc(u.login)}</td><td>${esc(u.local)}</td><td>${u.rol === 'admin' ? 'Admin' : 'Cajero'}</td><td><button class="btn2" onclick="act(()=>api('/admin/usuarios/${u.id}',{method:'PUT',body:{activo:${!u.activo}}})).then(cargarAdmin)">${u.activo ? 'Activo' : 'Inactivo'}</button></td></tr>`).join('')}</tbody></table>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-items:end;background:var(--bg);padding:12px;border-radius:12px">
+        <label class="lbl">Nombre<input class="fld" id="uN"></label><label class="lbl">Usuario<input class="fld" id="uL"></label>
+        <label class="lbl">Local<select class="fld" id="uLo">${A.locales.map((l) => `<option>${l}</option>`).join('')}</select></label>
+        <label class="lbl">Rol<select class="fld" id="uR"><option value="cajero">Cajero</option><option value="admin">Admin</option></select></label>
+        <label class="lbl">Contraseña<input class="fld" id="uP" type="password" autocomplete="new-password"></label>
+        <button class="btn" onclick="guardarUsuario()">Guardar usuario</button></div>
+      <p class="note">Si el usuario ya existe en ese local, se le cambia la contraseña.</p></section>`;
+  } else {
+    const c = A.config;
+    body = `<section class="card" style="max-width:720px"><h2 class="h2">Caja, turnos y mails</h2>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="lbl">Comisión de tarjeta (débito y crédito) %<input class="fld" id="gCom" value="${esc(c.comision_tarjeta)}"></label>
+      <label class="lbl">Cambio sugerido que queda al cerrar<input class="fld" id="gCam" value="${esc(c.cambio_sugerido)}"></label></div>
+      <label class="lbl">Mails que reciben el reporte de cierre (separados por coma)<input class="fld" id="gMails" value="${esc((c.emails_cierre || []).join(', '))}"></label>
+      <label class="lbl">Socios (separados por coma)<input class="fld" id="gSoc" value="${esc((c.socios || []).join(', '))}"></label>
+      <div><b style="font-size:13px" class="mut">Turnos</b>${A.locales.map((l) => ((c.turnos || {})[l] || []).map((t) => `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px;margin-top:6px"><span class="mut" style="width:96px;font-size:12px">${l}</span><b style="flex:1">${esc(t.nombre)}</b><span class="mut" style="font-size:12px">${esc(t.horario)}</span><span style="font-size:12px">${t.pasa_mesas ? 'Puede pasar mesas' : 'Cierra con todo cobrado'}</span></div>`).join('')).join('')}</div>
+      <div><button class="btn" onclick="guardarGeneral()">Guardar</button></div></section>`;
+  }
+  return `<div class="wrap"><nav class="card" style="flex:1 1 200px;max-width:240px;padding:8px;gap:2px">${tabs.map(([k, l]) => `<button class="btn2" style="border:0;text-align:left;min-height:42px;background:${U.adminTab === k ? 'var(--wineL)' : 'transparent'};color:${U.adminTab === k ? '#5A1526' : 'var(--ink)'}" onclick="U.adminTab='${k}';U.edProd=null;render()">${l}</button>`).join('')}</nav>
+    <div style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:14px">${body}</div></div>`;
+}
+async function guardarProd() {
+  const e = U.edProd, b = { id: e.id, nombre: $('#pN').value, detalle: $('#pD').value, categoria: $('#pC').value, destino: $('#pS').value, precio: num($('#pP').value), costo: num($('#pK').value), local: $('#pL').value || null, activo: $('#pA').value === '1' };
+  try { await api('/admin/productos', { body: b }); U.edProd = null; toast('Producto guardado'); await cargarAdmin(); await cargar(); } catch (er) { toast(er.message); }
+}
+async function aumento() { try { const r = await api('/admin/productos/aumento', { body: { categoria: $('#auC').value || null, porcentaje: num($('#auP').value), redondear: $('#auR').checked } }); toast('Aumento aplicado a ' + r.productos + ' productos'); await cargarAdmin(); await cargar(); } catch (e) { toast(e.message); } }
+async function guardarUsuario() { try { await api('/admin/usuarios', { body: { nombre: $('#uN').value, login: $('#uL').value, local: $('#uLo').value, rol: $('#uR').value, password: $('#uP').value } }); toast('Usuario guardado'); await cargarAdmin(); } catch (e) { toast(e.message); } }
+async function guardarGeneral() {
+  const lista = (v) => v.split(',').map((x) => x.trim()).filter(Boolean);
+  try { await api('/admin/config', { method: 'PUT', body: { comision_tarjeta: num($('#gCom').value), cambio_sugerido: num($('#gCam').value), emails_cierre: lista($('#gMails').value), socios: lista($('#gSoc').value) } }); toast('Configuración guardada'); await cargarAdmin(); } catch (e) { toast(e.message); }
+}
+
+// ---------- render ----------
+function render() {
+  const app = $('#app');
+  if (!S) { app.innerHTML = vLogin(); return; }
+  if (!S.turno) { app.innerHTML = vApertura(); return; }
+  if (U.vista === 'config' && !esAdmin()) U.vista = 'salon';
+  const main = U.vista === 'caja' ? vCaja() : U.vista === 'config' ? vConfig() : vSalon();
+  app.innerHTML = vHeader() + main + (U.pago && cuentaSel() ? vPago() : '') + (U.cierre ? vCierre() : '');
+}
+cargar();
+setInterval(() => { if (S && !U.pago && !U.cierre && U.notaIdx == null && U.anularIdx == null && document.activeElement.tagName !== 'INPUT') cargar(); }, 15000);
+</script>
+</body>
+</html>

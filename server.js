@@ -1773,6 +1773,9 @@ app.post('/api/vinos/consumo-planillas/escribir', requireAdmin, async (req, res)
   }
 });
 
+// ---------- CAJA (POS) de los locales: rutas en caja.js ----------
+require('./caja')(app, pool, { num, norm, claveVino, plata, vincularLocal, leerHoja, columnasCatalogo, sheetsClient, serviceAccountEmail, leerTraslados, resolvedorVinos, marcarSkuUnicos });
+
 app.get(['/stock', '/stock/'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'stock.html'));
 });

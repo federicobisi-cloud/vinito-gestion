@@ -1,0 +1,833 @@
+// =====================================================================
+// ---------- CAJA (POS) de los locales ----------
+// Página: /administracion/caja · API: /api/caja/*
+// Los vinos salen de la tabla `vinos` (la que sincronizan las planillas "VINOS VINITO ... costos")
+// y su stock es la suma de `vino_movimientos` de cada local: la caja agrega 'venta' (botella cerrada)
+// y 'copa' (botella abierta para servir copas). El conteo semanal sigue corrigiendo con 'ajuste'.
+// Los traslados de la planilla "vinos de wheel a Pich" se pasan a 'transferencia' (baja en
+// Wheelwright, alta en Pichincha) y los vinos que Pichincha no tenía se copian a su planilla de costos.
+// Las contraseñas de caja se guardan con scrypt: el repo es público, nunca van en el código.
+// =====================================================================
+const crypto = require('crypto');
+const path = require('path');
+
+const LOCALES = ['Wheelwright', 'Pichincha'];
+const MEDIOS = ['Efectivo', 'Débito', 'Crédito', 'Mercado Pago', 'Transferencia'];
+const MEDIOS_TARJETA = ['Débito', 'Crédito'];
+const OPERACIONES = {
+  ingreso: { nombre: 'Ingreso a caja', signo: 1 },
+  socio: { nombre: 'Retiro de socio', signo: -1 },
+  proveedor: { nombre: 'Pago a proveedor', signo: -1 },
+  personal: { nombre: 'Pago a personal', signo: -1 },
+  gastos: { nombre: 'Gastos varios', signo: -1 },
+  egreso: { nombre: 'Egreso de caja', signo: -1 },
+};
+const MOTIVOS_ANULACION = ['Error de carga', 'El cliente lo rechazó', 'Demora en la entrega', 'Producto en mal estado', 'Otro'];
+const BILLETES = [20000, 10000, 2000, 1000, 500, 200, 100];
+
+const CONFIG_INICIAL = {
+  comision_tarjeta: 6,
+  cambio_sugerido: 50000,
+  emails_cierre: [],
+  envio_auto: true,
+  socios: ['Fede', 'Bocha', 'Martín', 'Ivo', 'Matías', 'Juan', 'Nico'],
+  turnos: {
+    Wheelwright: [{ nombre: 'Mañana/mediodía', horario: '08:00 a 16:00', pasa_mesas: true }, { nombre: 'Tarde/noche', horario: '16:00 a 02:00', pasa_mesas: false }],
+    Pichincha: [{ nombre: 'Noche', horario: '19:00 a 02:00', pasa_mesas: false }],
+  },
+  // los traslados de la planilla se pasan al stock desde esta fecha (los anteriores ya están en los conteos)
+  traslados_desde: null,
+};
+
+// Plano de Wheelwright (planta baja según el plano del local). x, y, w, h en % del sector.
+const MESAS_WHEELWRIGHT = (() => {
+  const out = [];
+  const m = (sector, id, corto, nombre, cx, cy, w, h, lugares, redonda) =>
+    out.push({ id, local: 'Wheelwright', sector, corto, nombre, x: +(cx - w / 2).toFixed(2), y: +(cy - h / 2).toFixed(2), w, h, lugares, redonda: !!redonda });
+  [[6, 15.6, 23.8], [7, 28.0, 24.1], [5, 62.5, 15.5], [4, 72.0, 24.5], [11, 48.3, 39.7], [12, 48.3, 47.8], [3, 80.5, 44.4], [2, 80.5, 52.5],
+    [8, 14.4, 55.2], [9, 14.4, 62.9], [10, 14.4, 71.1], [13, 47.5, 64.6], [1, 80.5, 71.4], [14, 24.1, 90.5], [15, 33.4, 90.5], [16, 42.9, 90.5]]
+    .sort((a, b) => a[0] - b[0]).forEach(([n, cx, cy]) => m('Salón azul', 'W-S' + n, String(n), 'Mesa ' + n, cx, cy, 9, 7.6, 2));
+  m('Salón rojo', 'W-17', '17', 'Mesa 17', 34.2, 19.4, 31.7, 16.7, 2);
+  m('Salón rojo', 'W-117', '117', 'Mesa 117', 66.5, 19.4, 33, 16.7, 2);
+  m('Salón rojo', 'W-18', '18', 'Mesa 18', 19.5, 69.4, 19.5, 38.9, 6, true);
+  m('Salón rojo', 'W-19', '19', 'Mesa 19', 57.3, 69.4, 19.5, 38.9, 6, true);
+  [1, 2, 3, 4].forEach((n) => m('Barra', 'W-B' + n, 'B' + n, 'Barra ' + n, 12 + (n - 1) * 25.3, 30, 11, 32, 1, true));
+  [1, 2, 3, 4, 5, 6, 7, 8].forEach((n) => m('Vereda', 'W-V' + n, 'V' + n, 'Vereda ' + n, 14 + ((n - 1) % 4) * 24, n <= 4 ? 36 : 74, 13, 22, 2));
+  m('Planta alta', 'W-A0', 'Mesón', 'Mesón (planta alta)', 50, 30, 72, 24, 12);
+  m('Planta alta', 'W-A1', 'A1', 'Alta 1', 27, 74, 22, 28, 4);
+  m('Planta alta', 'W-A2', 'A2', 'Alta 2', 73, 74, 22, 28, 4);
+  // Pichincha: grilla provisoria hasta tener su plano
+  const grid = (sector, pre, nombre, n, cols) => {
+    const rows = Math.ceil(n / cols);
+    for (let i = 0; i < n; i++) {
+      const c = i % cols, r = Math.floor(i / cols), w = 70 / cols, h = 60 / rows;
+      out.push({ id: 'P-' + pre + (i + 1), local: 'Pichincha', sector, corto: (pre === 'S' ? '' : pre) + (i + 1), nombre: nombre + (i + 1),
+        x: +((c + 0.5) * 100 / cols - w / 2).toFixed(2), y: +((r + 0.5) * 100 / rows + 4 - h / 2).toFixed(2), w: +w.toFixed(2), h: +h.toFixed(2), lugares: 2, redonda: false });
+    }
+  };
+  grid('Salón', 'S', 'Mesa ', 9, 3);
+  grid('Barra', 'B', 'Barra ', 6, 6);
+  grid('Vereda', 'V', 'Vereda ', 6, 3);
+  return out;
+})();
+
+// Productos que no son vino (los vinos vienen de la tabla vinos). Precios y costos de ejemplo: se editan en Configuración.
+const PRODUCTOS_INICIALES = [
+  ['Tapas', 'Tabla de quesos', 'Para 2', 18000, 6200, 'cocina'], ['Tapas', 'Tabla mixta', 'Fiambres y quesos', 24000, 9100, 'cocina'],
+  ['Tapas', 'Croquetas', 'x4', 9500, 2600, 'cocina'], ['Tapas', 'Pan y oliva', 'Para compartir', 3500, 700, 'cocina'],
+  ['Platos', 'Provoleta', 'Con chimichurri', 12000, 4300, 'cocina'], ['Platos', 'Ojo de bife', 'Con papas', 28000, 12600, 'cocina'],
+  ['Platos', 'Risotto de hongos', 'Vegetariano', 19000, 5900, 'cocina'],
+  ['Café y dulces', 'Café', 'Espresso', 3500, 600, 'barra'], ['Café y dulces', 'Cortado', '', 3800, 750, 'barra'],
+  ['Café y dulces', 'Flan casero', 'Con dulce de leche', 7000, 1800, 'cocina'], ['Café y dulces', 'Volcán de chocolate', 'Con helado', 8500, 2700, 'cocina'],
+  ['Sin alcohol', 'Agua', 'Con o sin gas', 3500, 900, 'barra'], ['Sin alcohol', 'Gaseosa', 'Línea Coca-Cola', 4000, 1300, 'barra'],
+  ['Sin alcohol', 'Limonada', 'Jengibre y menta', 5500, 1100, 'barra'],
+];
+
+// ---------- contraseñas ----------
+function hashPass(pass) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return salt + ':' + crypto.scryptSync(String(pass), salt, 64).toString('hex');
+}
+function checkPass(pass, stored) {
+  if (!stored || !stored.includes(':')) return false;
+  const [salt, hash] = stored.split(':');
+  const calc = crypto.scryptSync(String(pass), salt, 64);
+  const buf = Buffer.from(hash, 'hex');
+  return buf.length === calc.length && crypto.timingSafeEqual(buf, calc);
+}
+
+module.exports = function montarCaja(app, pool, h) {
+  const { num, norm, claveVino, plata, vincularLocal, leerHoja, columnasCatalogo, sheetsClient, serviceAccountEmail, leerTraslados, resolvedorVinos, marcarSkuUnicos } = h;
+  const plataN = (n) => Math.round(typeof n === 'number' ? n : plata(n)); // acepta 18.000 o 18000,50
+  const hoyAR = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+
+  // ---------- esquema ----------
+  async function initCaja() {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS caja_config (clave TEXT PRIMARY KEY, valor JSONB);
+      CREATE TABLE IF NOT EXISTS caja_usuarios (
+        id SERIAL PRIMARY KEY, nombre TEXT NOT NULL, login TEXT NOT NULL, local TEXT NOT NULL,
+        rol TEXT NOT NULL DEFAULT 'cajero', pass_hash TEXT NOT NULL, activo BOOLEAN DEFAULT true,
+        created_at TIMESTAMPTZ DEFAULT now(), UNIQUE (login, local)
+      );
+      CREATE TABLE IF NOT EXISTS caja_productos (
+        id SERIAL PRIMARY KEY, local TEXT, categoria TEXT NOT NULL, nombre TEXT NOT NULL, detalle TEXT,
+        precio NUMERIC NOT NULL DEFAULT 0, costo NUMERIC NOT NULL DEFAULT 0, destino TEXT NOT NULL DEFAULT 'cocina',
+        activo BOOLEAN DEFAULT true, orden INTEGER DEFAULT 0, created_at TIMESTAMPTZ DEFAULT now()
+      );
+      CREATE TABLE IF NOT EXISTS caja_mesas (
+        id TEXT PRIMARY KEY, local TEXT NOT NULL, sector TEXT NOT NULL, corto TEXT NOT NULL, nombre TEXT NOT NULL,
+        x NUMERIC, y NUMERIC, w NUMERIC, h NUMERIC, lugares INTEGER DEFAULT 2, redonda BOOLEAN DEFAULT false, activa BOOLEAN DEFAULT true
+      );
+      CREATE TABLE IF NOT EXISTS caja_turnos (
+        id SERIAL PRIMARY KEY, local TEXT NOT NULL, numero INTEGER NOT NULL, franja TEXT NOT NULL,
+        abierto_por TEXT, abierto_at TIMESTAMPTZ DEFAULT now(), cambio_inicial NUMERIC DEFAULT 0,
+        cerrado_por TEXT, cerrado_at TIMESTAMPTZ, billetes JSONB, contado NUMERIC, esperado NUMERIC, cambio_deja NUMERIC,
+        estado TEXT NOT NULL DEFAULT 'abierto'
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_caja_turno_abierto ON caja_turnos(local) WHERE estado='abierto';
+      CREATE TABLE IF NOT EXISTS caja_cuentas (
+        id SERIAL PRIMARY KEY, local TEXT NOT NULL, mesa_id TEXT NOT NULL, numero INTEGER, turno_id INTEGER REFERENCES caja_turnos(id),
+        estado TEXT NOT NULL DEFAULT 'abierta', precuenta BOOLEAN DEFAULT false, cubiertos INTEGER DEFAULT 0,
+        desc_vinos NUMERIC DEFAULT 0, desc_resto NUMERIC DEFAULT 0, interno_persona TEXT, interno_tipo TEXT,
+        abierta_at TIMESTAMPTZ DEFAULT now(), cerrada_at TIMESTAMPTZ, cerrada_turno_id INTEGER, cerrada_por TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_caja_cuentas_estado ON caja_cuentas(local, estado);
+      CREATE TABLE IF NOT EXISTS caja_items (
+        id SERIAL PRIMARY KEY, cuenta_id INTEGER NOT NULL REFERENCES caja_cuentas(id) ON DELETE CASCADE,
+        tipo TEXT NOT NULL, ref_id INTEGER NOT NULL, nombre TEXT NOT NULL, categoria TEXT, precio NUMERIC NOT NULL,
+        costo_unit NUMERIC DEFAULT 0, destino TEXT NOT NULL, cantidad INTEGER NOT NULL DEFAULT 1, nota TEXT,
+        cargado_por TEXT, created_at TIMESTAMPTZ DEFAULT now(), enviado_at TIMESTAMPTZ,
+        anulado_at TIMESTAMPTZ, anulado_motivo TEXT, anulado_por TEXT, anulado_turno_id INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_caja_items_cuenta ON caja_items(cuenta_id);
+      CREATE TABLE IF NOT EXISTS caja_pagos (
+        id SERIAL PRIMARY KEY, cuenta_id INTEGER NOT NULL REFERENCES caja_cuentas(id), turno_id INTEGER REFERENCES caja_turnos(id),
+        medio TEXT NOT NULL, monto NUMERIC NOT NULL, comision_pct NUMERIC DEFAULT 0, comprobante TEXT, cuit TEXT,
+        usuario TEXT, created_at TIMESTAMPTZ DEFAULT now()
+      );
+      CREATE TABLE IF NOT EXISTS caja_movimientos (
+        id SERIAL PRIMARY KEY, turno_id INTEGER NOT NULL REFERENCES caja_turnos(id), tipo TEXT NOT NULL, detalle TEXT,
+        medio TEXT NOT NULL DEFAULT 'Efectivo', monto NUMERIC NOT NULL, usuario TEXT, created_at TIMESTAMPTZ DEFAULT now()
+      );
+      CREATE TABLE IF NOT EXISTS caja_copas_abiertas (
+        local TEXT NOT NULL, vino_id INTEGER NOT NULL REFERENCES vinos(id) ON DELETE CASCADE, copas INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (local, vino_id)
+      );
+      CREATE TABLE IF NOT EXISTS caja_comandas (
+        id SERIAL PRIMARY KEY, local TEXT NOT NULL, destino TEXT NOT NULL, cuenta_id INTEGER, contenido JSONB NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT now(), impreso_at TIMESTAMPTZ
+      );
+      CREATE TABLE IF NOT EXISTS caja_traslados_aplicados (
+        clave TEXT PRIMARY KEY, vino_id INTEGER, cantidad NUMERIC NOT NULL, fecha DATE, created_at TIMESTAMPTZ DEFAULT now()
+      );
+    `);
+    for (const [k, v] of Object.entries(CONFIG_INICIAL)) {
+      await pool.query('INSERT INTO caja_config (clave, valor) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+        [k, JSON.stringify(k === 'traslados_desde' ? hoyAR() : v)]);
+    }
+    const nm = await pool.query('SELECT COUNT(*)::int AS n FROM caja_mesas');
+    if (!nm.rows[0].n) {
+      for (const t of MESAS_WHEELWRIGHT) {
+        await pool.query('INSERT INTO caja_mesas (id, local, sector, corto, nombre, x, y, w, h, lugares, redonda) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+          [t.id, t.local, t.sector, t.corto, t.nombre, t.x, t.y, t.w, t.h, t.lugares, t.redonda]);
+      }
+    }
+    const np = await pool.query('SELECT COUNT(*)::int AS n FROM caja_productos');
+    if (!np.rows[0].n) {
+      let o = 0;
+      for (const [categoria, nombre, detalle, precio, costo, destino] of PRODUCTOS_INICIALES) {
+        await pool.query('INSERT INTO caja_productos (categoria, nombre, detalle, precio, costo, destino, orden) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+          [categoria, nombre, detalle, precio, costo, destino, o++]);
+      }
+    }
+    // usuarios de caja iniciales: la contraseña sale de las variables de Railway (nunca del código)
+    for (const [local, envVar] of [['Wheelwright', 'CAJA_PASS_WHEELWRIGHT'], ['Pichincha', 'CAJA_PASS_PICHINCHA']]) {
+      if (!process.env[envVar]) continue;
+      await pool.query(`INSERT INTO caja_usuarios (nombre, login, local, rol, pass_hash) VALUES ($1,'caja',$2,'cajero',$3)
+        ON CONFLICT (login, local) DO NOTHING`, ['Caja ' + local, local, hashPass(process.env[envVar])]);
+    }
+  }
+  const listo = initCaja().catch((err) => console.error('Error creando tablas de caja:', err));
+
+  async function config() {
+    const r = await pool.query('SELECT clave, valor FROM caja_config');
+    const c = { ...CONFIG_INICIAL };
+    r.rows.forEach((x) => { c[x.clave] = x.valor; });
+    return c;
+  }
+
+  // ---------- sesión ----------
+  // req.session.caja = { id, nombre, local, rol } · el admin de VINITO gestión entra como admin de caja
+  function quien(req) {
+    if (req.session.caja) return req.session.caja;
+    if (req.session.role === 'admin') return { id: 0, nombre: 'Administrador', local: req.session.cajaLocal || 'Wheelwright', rol: 'admin' };
+    return null;
+  }
+  function requireCaja(req, res, next) {
+    const u = quien(req);
+    if (!u) return res.status(401).json({ error: 'Ingresá con tu usuario de caja' });
+    req.caja = u;
+    next();
+  }
+  function requireCajaAdmin(req, res, next) {
+    const u = quien(req);
+    if (!u || u.rol !== 'admin') return res.status(403).json({ error: 'Solo un administrador puede hacer esto' });
+    req.caja = u;
+    next();
+  }
+  const err500 = (res, err, msg) => { console.error(err); res.status(err.status || 500).json({ error: err.status ? err.message : msg }); };
+  const fallo = (status, message) => Object.assign(new Error(message), { status });
+
+  app.post('/api/caja/login', async (req, res) => {
+    await listo;
+    const { local, login, password } = req.body || {};
+    if (!LOCALES.includes(local)) return res.status(400).json({ error: 'Elegí el local' });
+    try {
+      const r = await pool.query('SELECT * FROM caja_usuarios WHERE lower(login)=lower($1) AND local=$2 AND activo', [String(login || '').trim(), local]);
+      const u = r.rows[0];
+      if (!u || !checkPass(password, u.pass_hash)) return res.status(401).json({ error: 'Usuario o contraseña incorrectos para este local' });
+      req.session.caja = { id: u.id, nombre: u.nombre, local: u.local, rol: u.rol };
+      res.json({ usuario: req.session.caja });
+    } catch (err) { err500(res, err, 'Error al ingresar'); }
+  });
+  app.post('/api/caja/logout', (req, res) => { delete req.session.caja; res.json({ ok: true }); });
+  // el admin de gestión elige con qué local trabaja
+  app.post('/api/caja/admin/local', requireCajaAdmin, (req, res) => {
+    if (!LOCALES.includes(req.body.local)) return res.status(400).json({ error: 'Local inválido' });
+    if (req.session.caja) req.session.caja.local = req.body.local; else req.session.cajaLocal = req.body.local;
+    res.json({ ok: true });
+  });
+
+  // ---------- cálculo de una cuenta ----------
+  function totales(cuenta, items) {
+    let vinos = 0, resto = 0;
+    for (const it of items) {
+      if (it.anulado_at) continue;
+      const v = num(it.precio) * num(it.cantidad);
+      if (it.tipo === 'vino_botella' || it.tipo === 'vino_copa') vinos += v; else resto += v;
+    }
+    const dv = Math.round(vinos * num(cuenta.desc_vinos) / 100), dr = Math.round(resto * num(cuenta.desc_resto) / 100);
+    return { vinos, resto, desc_vinos_monto: dv, desc_resto_monto: dr, total: vinos + resto - dv - dr };
+  }
+
+  // ---------- carta del local: vinos con stock + productos ----------
+  async function carta(db, local) {
+    const [vinos, prods, copas] = await Promise.all([
+      db.query(`SELECT v.id, v.nombre, v.varietal, v.bodega, v.tipo, v.costo, v.precio_botella, v.precio_copa, v.copas_por_botella,
+                       COALESCE((SELECT SUM(m.cantidad) FROM vino_movimientos m WHERE m.vino_id=v.id AND m.local=$1),0) AS stock
+                FROM vinos v JOIN vino_locales vl ON vl.vino_id=v.id AND vl.local=$1
+                WHERE v.activo ORDER BY v.tipo, v.nombre`, [local]),
+      db.query('SELECT * FROM caja_productos WHERE activo AND (local IS NULL OR local=$1) ORDER BY categoria, orden, nombre', [local]),
+      db.query('SELECT vino_id, copas FROM caja_copas_abiertas WHERE local=$1', [local]),
+    ]);
+    const abiertas = new Map(copas.rows.map((r) => [r.vino_id, r.copas]));
+    return {
+      vinos: vinos.rows.map((v) => {
+        const stock = num(v.stock), copasAb = abiertas.get(v.id) || 0;
+        return {
+          id: v.id, nombre: v.nombre, varietal: v.varietal, bodega: v.bodega, tipo: v.tipo,
+          precio_botella: num(v.precio_botella), precio_copa: num(v.precio_copa), copas_por_botella: num(v.copas_por_botella) || 5,
+          stock, copas_abiertas: copasAb,
+          // sin botellas no se puede comandar: la botella necesita stock; la copa, una botella abierta o stock para abrir otra
+          botella_ok: stock >= 1 && num(v.precio_botella) > 0,
+          copa_ok: num(v.precio_copa) > 0 && (copasAb > 0 || stock >= 1),
+          costo: num(v.costo),
+        };
+      }),
+      productos: prods.rows.map((p) => ({ id: p.id, categoria: p.categoria, nombre: p.nombre, detalle: p.detalle, precio: num(p.precio), destino: p.destino, costo: num(p.costo) })),
+    };
+  }
+  const sinCostos = (c) => ({ vinos: c.vinos.map(({ costo, ...v }) => v), productos: c.productos.map(({ costo, ...p }) => p) });
+
+  async function turnoAbierto(db, local) {
+    return (await db.query("SELECT * FROM caja_turnos WHERE local=$1 AND estado='abierto'", [local])).rows[0] || null;
+  }
+
+  // ---------- estado de la caja para el cajero ----------
+  app.get('/api/caja/estado', requireCaja, async (req, res) => {
+    await listo;
+    const { local } = req.caja;
+    try {
+      const [cfg, turno, mesas, cuentas, ultimo] = await Promise.all([
+        config(), turnoAbierto(pool, local),
+        pool.query('SELECT * FROM caja_mesas WHERE local=$1 AND activa ORDER BY sector, id', [local]),
+        pool.query("SELECT * FROM caja_cuentas WHERE local=$1 AND estado='abierta' ORDER BY id", [local]),
+        pool.query("SELECT numero, franja, cerrado_por, cambio_deja FROM caja_turnos WHERE local=$1 AND estado='cerrado' ORDER BY id DESC LIMIT 1", [local]),
+      ]);
+      const ids = cuentas.rows.map((c) => c.id);
+      const [items, pagos] = ids.length ? await Promise.all([
+        pool.query('SELECT * FROM caja_items WHERE cuenta_id = ANY($1::int[]) ORDER BY id', [ids]),
+        pool.query('SELECT cuenta_id, medio, monto, comprobante, created_at FROM caja_pagos WHERE cuenta_id = ANY($1::int[]) ORDER BY id', [ids]),
+      ]) : [{ rows: [] }, { rows: [] }];
+      const ct = await carta(pool, local);
+      const movs = turno ? (await pool.query('SELECT id, tipo, detalle, medio, monto, usuario, created_at FROM caja_movimientos WHERE turno_id=$1 ORDER BY id', [turno.id])).rows : [];
+      const personal = await pool.query("SELECT to_regclass('caja_personal') AS t").then(async (r) =>
+        r.rows[0].t ? (await pool.query("SELECT id, nombre, puesto FROM caja_personal WHERE activo AND (local=$1 OR local='Ambos') ORDER BY nombre", [local])).rows : []);
+      res.json({
+        usuario: req.caja, local, medios: MEDIOS, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
+        turnos: (cfg.turnos || {})[local] || [], socios: cfg.socios || [], personal, cambioSugerido: num(cfg.cambio_sugerido),
+        turno: turno && { id: turno.id, numero: turno.numero, franja: turno.franja, abierto_por: turno.abierto_por, abierto_at: turno.abierto_at, cambio_inicial: num(turno.cambio_inicial) },
+        ultimoCierre: ultimo.rows[0] ? { numero: ultimo.rows[0].numero, franja: ultimo.rows[0].franja, por: ultimo.rows[0].cerrado_por, cambio: num(ultimo.rows[0].cambio_deja) } : null,
+        mesas: mesas.rows.map((m) => ({ ...m, x: num(m.x), y: num(m.y), w: num(m.w), h: num(m.h) })),
+        cuentas: cuentas.rows.map((c) => {
+          const its = items.rows.filter((i) => i.cuenta_id === c.id);
+          const pgs = pagos.rows.filter((p) => p.cuenta_id === c.id);
+          return {
+            id: c.id, mesa_id: c.mesa_id, numero: c.numero, precuenta: c.precuenta, cubiertos: c.cubiertos,
+            desc_vinos: num(c.desc_vinos), desc_resto: num(c.desc_resto),
+            items: its.filter((i) => !i.anulado_at).map((i) => ({ id: i.id, tipo: i.tipo, ref_id: i.ref_id, nombre: i.nombre, precio: num(i.precio), destino: i.destino, cantidad: i.cantidad, nota: i.nota, enviado: !!i.enviado_at })),
+            pagos: pgs.map((p) => ({ medio: p.medio, monto: num(p.monto) })),
+            pagado: pgs.reduce((a, p) => a + num(p.monto), 0),
+            ...totales(c, its),
+          };
+        }),
+        carta: req.caja.rol === 'admin' ? ct : sinCostos(ct),
+        movimientos: movs.map((m) => ({ ...m, monto: num(m.monto), signo: (OPERACIONES[m.tipo] || { signo: 1 }).signo, nombre: m.tipo === 'cambio' ? 'Cambio inicial' : (OPERACIONES[m.tipo] || {}).nombre })),
+      });
+    } catch (err) { err500(res, err, 'Error al cargar la caja'); }
+  });
+
+  // ---------- turnos ----------
+  app.post('/api/caja/turnos/abrir', requireCaja, async (req, res) => {
+    const { local, nombre } = req.caja;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (await turnoAbierto(client, local)) throw fallo(409, 'Ya hay un turno abierto en este local');
+      const cfg = await config();
+      const franjas = ((cfg.turnos || {})[local] || []).map((t) => t.nombre);
+      const franja = franjas.includes(req.body.franja) ? req.body.franja : franjas[0] || 'Único';
+      const ult = (await client.query("SELECT numero, cambio_deja FROM caja_turnos WHERE local=$1 ORDER BY numero DESC LIMIT 1", [local])).rows[0];
+      const numero = ult ? ult.numero + 1 : 1;
+      const cambio = ult ? num(ult.cambio_deja) : 0;
+      const t = (await client.query('INSERT INTO caja_turnos (local, numero, franja, abierto_por, cambio_inicial) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+        [local, numero, franja, nombre, cambio])).rows[0];
+      await client.query("INSERT INTO caja_movimientos (turno_id, tipo, detalle, medio, monto, usuario) VALUES ($1,'cambio',$2,'Efectivo',$3,$4)",
+        [t.id, ult ? 'Automático · cierre del turno #' + ult.numero : 'Primer turno', cambio, nombre]);
+      // las mesas que pasaron del turno anterior quedan en este turno
+      await client.query("UPDATE caja_cuentas SET turno_id=$1 WHERE local=$2 AND estado='abierta'", [t.id, local]);
+      await client.query('COMMIT');
+      res.json({ ok: true, turno: { id: t.id, numero, franja, cambio_inicial: cambio } });
+    } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al abrir el turno'); } finally { client.release(); }
+  });
+
+  async function cuentaDeLocal(db, id, local, lock) {
+    const c = (await db.query(`SELECT * FROM caja_cuentas WHERE id=$1 AND local=$2${lock ? ' FOR UPDATE' : ''}`, [id, local])).rows[0];
+    if (!c) throw fallo(404, 'Mesa no encontrada');
+    if (c.estado !== 'abierta') throw fallo(409, 'Esa mesa ya está cerrada');
+    return c;
+  }
+  async function exigeTurno(db, local) {
+    const t = await turnoAbierto(db, local);
+    if (!t) throw fallo(409, 'No hay un turno abierto');
+    return t;
+  }
+
+  // abre la cuenta de una mesa (si ya tiene una abierta, devuelve esa)
+  app.post('/api/caja/cuentas', requireCaja, async (req, res) => {
+    const { local } = req.caja;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const t = await exigeTurno(client, local);
+      const mesa = (await client.query('SELECT id FROM caja_mesas WHERE id=$1 AND local=$2', [req.body.mesa_id, local])).rows[0];
+      if (!mesa) throw fallo(404, 'Mesa no encontrada');
+      let c = (await client.query("SELECT * FROM caja_cuentas WHERE mesa_id=$1 AND estado='abierta' FOR UPDATE", [mesa.id])).rows[0];
+      if (!c) {
+        const n = (await client.query("SELECT COALESCE(MAX(numero),1000)+1 AS n FROM caja_cuentas WHERE local=$1", [local])).rows[0].n;
+        c = (await client.query('INSERT INTO caja_cuentas (local, mesa_id, numero, turno_id) VALUES ($1,$2,$3,$4) RETURNING *', [local, mesa.id, n, t.id])).rows[0];
+      }
+      await client.query('COMMIT');
+      res.json({ ok: true, cuenta_id: c.id });
+    } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al abrir la mesa'); } finally { client.release(); }
+  });
+
+  // agrega un ítem: { tipo: 'producto'|'vino_botella'|'vino_copa', ref_id, cantidad, nota }
+  app.post('/api/caja/cuentas/:id/items', requireCaja, async (req, res) => {
+    const { local, nombre: usuario } = req.caja;
+    const { tipo, ref_id, nota } = req.body || {};
+    const cantidad = Math.max(1, Math.round(num(req.body.cantidad) || 1));
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await exigeTurno(client, local);
+      const c = await cuentaDeLocal(client, req.params.id, local, true);
+      let item;
+      if (tipo === 'producto') {
+        const p = (await client.query('SELECT * FROM caja_productos WHERE id=$1 AND activo AND (local IS NULL OR local=$2)', [ref_id, local])).rows[0];
+        if (!p) throw fallo(404, 'Producto no disponible');
+        item = { nombre: p.nombre + (p.detalle ? ' · ' + p.detalle : ''), categoria: p.categoria, precio: p.precio, costo: p.costo, destino: p.destino };
+      } else if (tipo === 'vino_botella' || tipo === 'vino_copa') {
+        const ct = await carta(client, local);
+        const v = ct.vinos.find((x) => x.id === Number(ref_id));
+        if (!v) throw fallo(404, 'Ese vino no está en la carta de este local');
+        if (tipo === 'vino_botella') {
+          // las botellas ya pedidas en mesas abiertas y todavía no enviadas también cuentan
+          const ped = (await client.query(`SELECT COALESCE(SUM(i.cantidad),0) AS n FROM caja_items i JOIN caja_cuentas cc ON cc.id=i.cuenta_id
+            WHERE cc.local=$1 AND cc.estado='abierta' AND i.tipo='vino_botella' AND i.ref_id=$2 AND i.enviado_at IS NULL AND i.anulado_at IS NULL`, [local, v.id])).rows[0].n;
+          if (!v.botella_ok || v.stock - num(ped) < cantidad) throw fallo(409, `No quedan botellas de ${v.nombre}`);
+        } else if (!v.copa_ok) throw fallo(409, `No hay ${v.nombre} para servir por copa`);
+        const conCepa = v.varietal && !norm(v.nombre).includes(norm(v.varietal)) ? v.nombre + ' ' + v.varietal : v.nombre;
+        item = { nombre: conCepa + (tipo === 'vino_copa' ? ' · Copa' : ' · Botella'), categoria: tipo === 'vino_copa' ? 'Vinos por copa' : 'Botellas',
+          precio: tipo === 'vino_copa' ? v.precio_copa : v.precio_botella, costo: tipo === 'vino_copa' ? v.costo / (v.copas_por_botella || 5) : v.costo, destino: 'barra' };
+      } else throw fallo(400, 'Tipo de ítem inválido');
+      const notaT = String(nota || '').trim() || null;
+      // si ya hay una línea igual sin enviar y sin nota, se suma
+      const igual = notaT ? null : (await client.query(
+        'SELECT id FROM caja_items WHERE cuenta_id=$1 AND tipo=$2 AND ref_id=$3 AND enviado_at IS NULL AND anulado_at IS NULL AND nota IS NULL LIMIT 1',
+        [c.id, tipo, ref_id])).rows[0];
+      if (igual) await client.query('UPDATE caja_items SET cantidad=cantidad+$1 WHERE id=$2', [cantidad, igual.id]);
+      else await client.query(`INSERT INTO caja_items (cuenta_id, tipo, ref_id, nombre, categoria, precio, costo_unit, destino, cantidad, nota, cargado_por)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [c.id, tipo, ref_id, item.nombre, item.categoria, item.precio, item.costo, item.destino, cantidad, notaT, usuario]);
+      await client.query('UPDATE caja_cuentas SET precuenta=false WHERE id=$1', [c.id]);
+      await client.query('COMMIT');
+      res.json({ ok: true });
+    } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al cargar el producto'); } finally { client.release(); }
+  });
+
+  // cambia cantidad o nota de un ítem que todavía no se envió (cantidad 0 = se borra)
+  app.patch('/api/caja/items/:id', requireCaja, async (req, res) => {
+    const { local } = req.caja;
+    try {
+      const it = (await pool.query(`SELECT i.* FROM caja_items i JOIN caja_cuentas c ON c.id=i.cuenta_id
+        WHERE i.id=$1 AND c.local=$2 AND c.estado='abierta' AND i.anulado_at IS NULL`, [req.params.id, local])).rows[0];
+      if (!it) return res.status(404).json({ error: 'Ítem no encontrado' });
+      if ('nota' in req.body) await pool.query('UPDATE caja_items SET nota=$1 WHERE id=$2 AND enviado_at IS NULL', [String(req.body.nota || '').trim() || null, it.id]);
+      if ('cantidad' in req.body) {
+        if (it.enviado_at) return res.status(409).json({ error: 'Ya se envió: para sacarlo hay que anularlo' });
+        const n = Math.round(num(req.body.cantidad));
+        if (n <= 0) await pool.query('DELETE FROM caja_items WHERE id=$1', [it.id]);
+        else await pool.query('UPDATE caja_items SET cantidad=$1 WHERE id=$2', [n, it.id]);
+      }
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al modificar el ítem'); }
+  });
+
+  // anula un ítem ya enviado: sale de la cuenta, queda registrado y no vuelve al stock (ya se preparó)
+  app.post('/api/caja/items/:id/anular', requireCaja, async (req, res) => {
+    const { local, nombre } = req.caja;
+    const motivo = MOTIVOS_ANULACION.includes(req.body.motivo) ? req.body.motivo : null;
+    if (!motivo) return res.status(400).json({ error: 'Elegí el motivo' });
+    try {
+      const t = await exigeTurno(pool, local);
+      const r = await pool.query(`UPDATE caja_items i SET anulado_at=now(), anulado_motivo=$1, anulado_por=$2, anulado_turno_id=$3
+        FROM caja_cuentas c WHERE c.id=i.cuenta_id AND i.id=$4 AND c.local=$5 AND c.estado='abierta' AND i.enviado_at IS NOT NULL AND i.anulado_at IS NULL
+        RETURNING i.nombre, i.cantidad`, [motivo, nombre, t.id, req.params.id, local]);
+      if (!r.rows[0]) return res.status(404).json({ error: 'Ítem no encontrado' });
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al anular'); }
+  });
+
+  // envía a barra y cocina lo que falta enviar: descuenta stock de vinos y deja las comandas para imprimir
+  app.post('/api/caja/cuentas/:id/enviar', requireCaja, async (req, res) => {
+    const { local, nombre: usuario } = req.caja;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await exigeTurno(client, local);
+      const c = await cuentaDeLocal(client, req.params.id, local, true);
+      const mesa = (await client.query('SELECT nombre FROM caja_mesas WHERE id=$1', [c.mesa_id])).rows[0] || { nombre: c.mesa_id };
+      const its = (await client.query('SELECT * FROM caja_items WHERE cuenta_id=$1 AND enviado_at IS NULL AND anulado_at IS NULL ORDER BY id', [c.id])).rows;
+      if (!its.length) throw fallo(400, 'No hay nada para enviar');
+      const fecha = hoyAR(), nota = `Caja · ${mesa.nombre} · comanda #${c.numero}`;
+      for (const it of its) {
+        if (it.tipo === 'vino_botella') {
+          const v = (await client.query('SELECT costo, precio_botella FROM vinos WHERE id=$1', [it.ref_id])).rows[0] || {};
+          await client.query(`INSERT INTO vino_movimientos (vino_id, local, tipo, cantidad, costo_unit, precio_unit, fecha, nota, usuario)
+            VALUES ($1,$2,'venta',$3,$4,$5,$6,$7,$8)`, [it.ref_id, local, -it.cantidad, num(v.costo), num(it.precio), fecha, nota, 'caja: ' + usuario]);
+        } else if (it.tipo === 'vino_copa') {
+          // cada copa sale de la botella abierta; si no queda, se abre otra y se descuenta del stock
+          const v = (await client.query('SELECT costo, precio_copa, copas_por_botella FROM vinos WHERE id=$1', [it.ref_id])).rows[0] || {};
+          const cpb = Math.max(1, Math.round(num(v.copas_por_botella) || 5));
+          await client.query('INSERT INTO caja_copas_abiertas (local, vino_id, copas) VALUES ($1,$2,0) ON CONFLICT DO NOTHING', [local, it.ref_id]);
+          let quedan = (await client.query('SELECT copas FROM caja_copas_abiertas WHERE local=$1 AND vino_id=$2 FOR UPDATE', [local, it.ref_id])).rows[0].copas;
+          let abiertas = 0;
+          for (let k = 0; k < it.cantidad; k++) { if (quedan <= 0) { quedan += cpb; abiertas++; } quedan--; }
+          await client.query('UPDATE caja_copas_abiertas SET copas=$1 WHERE local=$2 AND vino_id=$3', [quedan, local, it.ref_id]);
+          if (abiertas) await client.query(`INSERT INTO vino_movimientos (vino_id, local, tipo, cantidad, costo_unit, precio_unit, fecha, nota, usuario)
+            VALUES ($1,$2,'copa',$3,$4,$5,$6,$7,$8)`, [it.ref_id, local, -abiertas, num(v.costo), num(v.precio_copa) * cpb, fecha, 'Abierta para copas · ' + nota, 'caja: ' + usuario]);
+        }
+      }
+      await client.query('UPDATE caja_items SET enviado_at=now() WHERE id = ANY($1::int[])', [its.map((i) => i.id)]);
+      for (const destino of ['barra', 'cocina']) {
+        const lineas = its.filter((i) => i.destino === destino).map((i) => ({ cantidad: i.cantidad, nombre: i.nombre, nota: i.nota }));
+        if (lineas.length) await client.query('INSERT INTO caja_comandas (local, destino, cuenta_id, contenido) VALUES ($1,$2,$3,$4)',
+          [local, destino, c.id, JSON.stringify({ mesa: mesa.nombre, comanda: c.numero, mozo: usuario, hora: new Date().toISOString(), lineas })]);
+      }
+      await client.query('COMMIT');
+      const n = (d) => its.filter((i) => i.destino === d).reduce((a, i) => a + i.cantidad, 0);
+      res.json({ ok: true, comanda: c.numero, barra: n('barra'), cocina: n('cocina'), notas: its.filter((i) => i.nota).length });
+    } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al enviar la comanda'); } finally { client.release(); }
+  });
+
+  // cubiertos, descuentos y precuenta
+  app.patch('/api/caja/cuentas/:id', requireCaja, async (req, res) => {
+    const { local } = req.caja;
+    try {
+      const c = await cuentaDeLocal(pool, req.params.id, local);
+      const b = req.body || {};
+      const desc = (v) => Math.min(100, Math.max(0, num(v)));
+      await pool.query('UPDATE caja_cuentas SET cubiertos=$1, desc_vinos=$2, desc_resto=$3, precuenta=$4 WHERE id=$5', [
+        'cubiertos' in b ? Math.max(0, Math.round(num(b.cubiertos))) : c.cubiertos,
+        'desc_vinos' in b ? desc(b.desc_vinos) : c.desc_vinos,
+        'desc_resto' in b ? desc(b.desc_resto) : c.desc_resto,
+        'precuenta' in b ? !!b.precuenta : c.precuenta, c.id]);
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al guardar'); }
+  });
+
+  // mueve la cuenta a otra mesa; si la mesa de destino está ocupada, se unen
+  app.post('/api/caja/cuentas/:id/mover', requireCaja, async (req, res) => {
+    const { local } = req.caja;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const c = await cuentaDeLocal(client, req.params.id, local, true);
+      const pag = (await client.query('SELECT COUNT(*)::int AS n FROM caja_pagos WHERE cuenta_id=$1', [c.id])).rows[0].n;
+      if (pag) throw fallo(409, 'No se puede mover una mesa que ya tiene pagos parciales');
+      const destino = (await client.query('SELECT id, nombre FROM caja_mesas WHERE id=$1 AND local=$2', [req.body.mesa_id, local])).rows[0];
+      if (!destino || destino.id === c.mesa_id) throw fallo(400, 'Elegí otra mesa');
+      const otra = (await client.query("SELECT * FROM caja_cuentas WHERE mesa_id=$1 AND estado='abierta' FOR UPDATE", [destino.id])).rows[0];
+      if (otra) {
+        const pag2 = (await client.query('SELECT COUNT(*)::int AS n FROM caja_pagos WHERE cuenta_id=$1', [otra.id])).rows[0].n;
+        if (pag2) throw fallo(409, 'La mesa de destino ya tiene pagos parciales');
+        await client.query('UPDATE caja_items SET cuenta_id=$1 WHERE cuenta_id=$2', [otra.id, c.id]);
+        await client.query('UPDATE caja_cuentas SET cubiertos=cubiertos+$1, precuenta=false WHERE id=$2', [c.cubiertos, otra.id]);
+        await client.query("UPDATE caja_cuentas SET estado='unida', cerrada_at=now() WHERE id=$1", [c.id]);
+      } else {
+        await client.query('UPDATE caja_cuentas SET mesa_id=$1 WHERE id=$2', [destino.id, c.id]);
+      }
+      await client.query('COMMIT');
+      res.json({ ok: true, unida: !!otra, mesa_id: destino.id });
+    } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al mover la mesa'); } finally { client.release(); }
+  });
+
+  // cobra la cuenta o una parte: { medio, partes, comprobante, cuit, cubiertos }
+  app.post('/api/caja/cuentas/:id/pagar', requireCaja, async (req, res) => {
+    const { local, nombre } = req.caja;
+    const b = req.body || {};
+    if (!MEDIOS.includes(b.medio)) return res.status(400).json({ error: 'Elegí el medio de pago' });
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const t = await exigeTurno(client, local);
+      const c = await cuentaDeLocal(client, req.params.id, local, true);
+      const its = (await client.query('SELECT * FROM caja_items WHERE cuenta_id=$1', [c.id])).rows;
+      if (its.some((i) => !i.enviado_at && !i.anulado_at)) throw fallo(409, 'Hay productos sin enviar a barra o cocina');
+      const cubiertos = Math.round(num(b.cubiertos));
+      if (cubiertos < 1) throw fallo(400, 'Cargá la cantidad de cubiertos');
+      if (cubiertos !== c.cubiertos) await client.query('UPDATE caja_cuentas SET cubiertos=$1 WHERE id=$2', [cubiertos, c.id]);
+      const tot = totales(c, its);
+      const pagos = (await client.query('SELECT monto FROM caja_pagos WHERE cuenta_id=$1', [c.id])).rows;
+      const pagado = pagos.reduce((a, p) => a + num(p.monto), 0);
+      const partes = Math.min(10, Math.max(1, Math.round(num(b.partes) || 1)));
+      const k = pagos.length + 1;
+      const monto = partes > 1 && k < partes ? Math.round(tot.total / partes) : tot.total - pagado;
+      const cfg = await config();
+      await client.query('INSERT INTO caja_pagos (cuenta_id, turno_id, medio, monto, comision_pct, comprobante, cuit, usuario) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [c.id, t.id, b.medio, monto, MEDIOS_TARJETA.includes(b.medio) ? num(cfg.comision_tarjeta) : 0, b.comprobante === 'A' ? 'A' : 'B', b.comprobante === 'A' ? String(b.cuit || '').trim() || null : null, nombre]);
+      const cerrada = pagado + monto >= tot.total;
+      if (cerrada) await client.query("UPDATE caja_cuentas SET estado='cobrada', cerrada_at=now(), cerrada_turno_id=$1, cerrada_por=$2 WHERE id=$3", [t.id, nombre, c.id]);
+      await client.query('COMMIT');
+      res.json({ ok: true, monto, cerrada, parte: k, partes, total: tot.total });
+    } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al cobrar'); } finally { client.release(); }
+  });
+
+  // consumo interno de un socio o empleado: no suma ventas ni entra a la caja
+  app.post('/api/caja/cuentas/:id/interno', requireCaja, async (req, res) => {
+    const { local, nombre } = req.caja;
+    const { persona, tipo } = req.body || {};
+    if (!persona || !['Socio', 'Empleado'].includes(tipo)) return res.status(400).json({ error: 'Elegí quién consume' });
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const t = await exigeTurno(client, local);
+      const c = await cuentaDeLocal(client, req.params.id, local, true);
+      const its = (await client.query('SELECT * FROM caja_items WHERE cuenta_id=$1 AND anulado_at IS NULL', [c.id])).rows;
+      if (its.some((i) => !i.enviado_at)) throw fallo(409, 'Hay productos sin enviar a barra o cocina');
+      const pag = (await client.query('SELECT COUNT(*)::int AS n FROM caja_pagos WHERE cuenta_id=$1', [c.id])).rows[0].n;
+      if (pag) throw fallo(409, 'La mesa ya tiene pagos');
+      await client.query("UPDATE caja_cuentas SET estado='interna', interno_persona=$1, interno_tipo=$2, cerrada_at=now(), cerrada_turno_id=$3, cerrada_por=$4 WHERE id=$5",
+        [String(persona).trim(), tipo, t.id, nombre, c.id]);
+      await client.query('COMMIT');
+      res.json({ ok: true, carta: its.reduce((a, i) => a + num(i.precio) * i.cantidad, 0) });
+    } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al registrar el consumo'); } finally { client.release(); }
+  });
+
+  // operaciones de caja
+  app.post('/api/caja/movimientos', requireCaja, async (req, res) => {
+    const { local, nombre } = req.caja;
+    const b = req.body || {};
+    if (!OPERACIONES[b.tipo]) return res.status(400).json({ error: 'Operación inválida' });
+    const monto = plataN(b.monto);
+    if (monto <= 0) return res.status(400).json({ error: 'Ingresá un monto mayor a cero' });
+    try {
+      const t = await exigeTurno(pool, local);
+      await pool.query('INSERT INTO caja_movimientos (turno_id, tipo, detalle, medio, monto, usuario) VALUES ($1,$2,$3,$4,$5,$6)',
+        [t.id, b.tipo, String(b.detalle || '').trim() || null, b.medio === 'Transferencia' ? 'Transferencia' : 'Efectivo', monto, nombre]);
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al registrar la operación'); }
+  });
+
+  // efectivo que debería haber: cambio + ventas en efectivo ± operaciones en efectivo
+  async function efectivoEsperado(db, turnoId) {
+    const v = (await db.query("SELECT COALESCE(SUM(monto),0) AS s FROM caja_pagos WHERE turno_id=$1 AND medio='Efectivo'", [turnoId])).rows[0].s;
+    const ms = (await db.query("SELECT tipo, monto FROM caja_movimientos WHERE turno_id=$1 AND medio='Efectivo'", [turnoId])).rows;
+    return num(v) + ms.reduce((a, m) => a + (m.tipo === 'cambio' ? 1 : (OPERACIONES[m.tipo] || { signo: 1 }).signo) * num(m.monto), 0);
+  }
+
+  // cierre del turno: el cajero solo carga el arqueo (no ve lo esperado ni la diferencia)
+  app.post('/api/caja/turnos/cerrar', requireCaja, async (req, res) => {
+    const { local, nombre } = req.caja;
+    const b = req.body || {};
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const t = await exigeTurno(client, local);
+      const cfg = await config();
+      const franja = ((cfg.turnos || {})[local] || []).find((x) => x.nombre === t.franja);
+      const abiertas = (await client.query("SELECT c.id, m.nombre FROM caja_cuentas c LEFT JOIN caja_mesas m ON m.id=c.mesa_id WHERE c.local=$1 AND c.estado='abierta'", [local])).rows;
+      if (abiertas.length && !(franja && franja.pasa_mesas)) throw fallo(409, 'Cobrá todas las mesas antes de cerrar: ' + abiertas.map((x) => x.nombre).join(', '));
+      const billetes = {};
+      BILLETES.forEach((d) => { const q = Math.max(0, Math.round(num((b.billetes || {})[d]))); if (q) billetes[d] = q; });
+      const monedas = Math.max(0, plataN(b.monedas));
+      const contado = Object.entries(billetes).reduce((a, [d, q]) => a + Number(d) * q, 0) + monedas;
+      if (contado <= 0) throw fallo(400, 'Cargá el arqueo de la caja');
+      const esperado = await efectivoEsperado(client, t.id);
+      const deja = Math.max(0, plataN(b.cambio_deja));
+      await client.query(`UPDATE caja_turnos SET estado='cerrado', cerrado_por=$1, cerrado_at=now(), billetes=$2, contado=$3, esperado=$4, cambio_deja=$5 WHERE id=$6`,
+        [nombre, JSON.stringify({ ...billetes, monedas }), contado, esperado, deja, t.id]);
+      await client.query('COMMIT');
+      // el reporte para los socios se envía en segundo plano (etapa 3)
+      if (typeof module.exports.alCerrarTurno === 'function') module.exports.alCerrarTurno(t.id).catch((e) => console.error('Reporte de cierre:', e.message));
+      res.json({ ok: true, numero: t.numero });
+    } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al cerrar el turno'); } finally { client.release(); }
+  });
+
+  // ---------- impresión (etapa 2): el programa del local toma las comandas pendientes ----------
+  function requireImpresora(req, res, next) {
+    const tok = req.get('x-caja-token') || req.query.token;
+    const esperado = process.env.CAJA_PRINT_TOKEN;
+    if (!esperado || !tok || tok.length !== esperado.length || !crypto.timingSafeEqual(Buffer.from(tok), Buffer.from(esperado))) {
+      return res.status(401).json({ error: 'Token de impresora inválido' });
+    }
+    next();
+  }
+  app.get('/api/caja/impresion/pendientes', requireImpresora, async (req, res) => {
+    try {
+      const local = LOCALES.includes(req.query.local) ? req.query.local : null;
+      const r = await pool.query(`SELECT id, local, destino, contenido, created_at FROM caja_comandas
+        WHERE impreso_at IS NULL AND ($1::text IS NULL OR local=$1) AND created_at > now() - interval '6 hours' ORDER BY id LIMIT 50`, [local]);
+      res.json({ comandas: r.rows });
+    } catch (err) { err500(res, err, 'Error'); }
+  });
+  app.post('/api/caja/impresion/:id/impresa', requireImpresora, async (req, res) => {
+    try { await pool.query('UPDATE caja_comandas SET impreso_at=now() WHERE id=$1', [req.params.id]); res.json({ ok: true }); } catch (err) { err500(res, err, 'Error'); }
+  });
+
+  // ---------- administración ----------
+  app.get('/api/caja/admin/config', requireCajaAdmin, async (req, res) => {
+    try {
+      const [cfg, us, pr, ms] = await Promise.all([
+        config(),
+        pool.query('SELECT id, nombre, login, local, rol, activo FROM caja_usuarios ORDER BY local, nombre'),
+        pool.query('SELECT * FROM caja_productos ORDER BY categoria, orden, nombre'),
+        pool.query('SELECT * FROM caja_mesas ORDER BY local, sector, id'),
+      ]);
+      res.json({ config: cfg, usuarios: us.rows, productos: pr.rows.map((p) => ({ ...p, precio: num(p.precio), costo: num(p.costo) })), mesas: ms.rows, locales: LOCALES, serviceAccount: serviceAccountEmail() });
+    } catch (err) { err500(res, err, 'Error al cargar la configuración'); }
+  });
+  app.put('/api/caja/admin/config', requireCajaAdmin, async (req, res) => {
+    const permitidas = ['comision_tarjeta', 'cambio_sugerido', 'emails_cierre', 'envio_auto', 'socios', 'turnos', 'traslados_desde'];
+    try {
+      for (const [k, v] of Object.entries(req.body || {})) {
+        if (!permitidas.includes(k)) continue;
+        if (k === 'emails_cierre' && (!Array.isArray(v) || v.some((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)))) return res.status(400).json({ error: 'Revisá los mails' });
+        await pool.query('INSERT INTO caja_config (clave, valor) VALUES ($1,$2) ON CONFLICT (clave) DO UPDATE SET valor=EXCLUDED.valor', [k, JSON.stringify(v)]);
+      }
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al guardar la configuración'); }
+  });
+  app.post('/api/caja/admin/usuarios', requireCajaAdmin, async (req, res) => {
+    const { nombre, login, local, rol, password } = req.body || {};
+    if (!nombre || !login || !LOCALES.includes(local) || !password || String(password).length < 6) return res.status(400).json({ error: 'Completá nombre, usuario, local y una contraseña de al menos 6 caracteres' });
+    try {
+      await pool.query(`INSERT INTO caja_usuarios (nombre, login, local, rol, pass_hash) VALUES ($1,$2,$3,$4,$5)
+        ON CONFLICT (login, local) DO UPDATE SET nombre=EXCLUDED.nombre, rol=EXCLUDED.rol, pass_hash=EXCLUDED.pass_hash, activo=true`,
+        [String(nombre).trim(), String(login).trim().toLowerCase(), local, rol === 'admin' ? 'admin' : 'cajero', hashPass(password)]);
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al guardar el usuario'); }
+  });
+  app.put('/api/caja/admin/usuarios/:id', requireCajaAdmin, async (req, res) => {
+    try { await pool.query('UPDATE caja_usuarios SET activo=$1 WHERE id=$2', [req.body.activo !== false, req.params.id]); res.json({ ok: true }); }
+    catch (err) { err500(res, err, 'Error al guardar el usuario'); }
+  });
+  app.post('/api/caja/admin/productos', requireCajaAdmin, async (req, res) => {
+    const p = req.body || {};
+    if (!p.nombre || !p.categoria || !(num(p.precio) > 0)) return res.status(400).json({ error: 'Completá nombre, categoría y precio' });
+    try {
+      const vals = [String(p.nombre).trim(), String(p.categoria).trim(), String(p.detalle || '').trim() || null, num(p.precio), num(p.costo),
+        p.destino === 'barra' ? 'barra' : 'cocina', p.activo !== false, LOCALES.includes(p.local) ? p.local : null];
+      if (p.id) await pool.query('UPDATE caja_productos SET nombre=$1, categoria=$2, detalle=$3, precio=$4, costo=$5, destino=$6, activo=$7, local=$8 WHERE id=$9', [...vals, p.id]);
+      else await pool.query('INSERT INTO caja_productos (nombre, categoria, detalle, precio, costo, destino, activo, local) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', vals);
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al guardar el producto'); }
+  });
+  // aumento porcentual por categoría, con redondeo a $500 hacia arriba
+  app.post('/api/caja/admin/productos/aumento', requireCajaAdmin, async (req, res) => {
+    const pct = num(req.body.porcentaje);
+    if (!pct) return res.status(400).json({ error: 'Ingresá el porcentaje' });
+    try {
+      const r = await pool.query(`UPDATE caja_productos SET precio = CASE WHEN $3 THEN CEIL(precio*(1+$1/100.0)/500)*500 ELSE ROUND(precio*(1+$1/100.0)) END
+        WHERE ($2::text IS NULL OR categoria=$2) RETURNING id`, [pct, req.body.categoria || null, req.body.redondear !== false]);
+      res.json({ ok: true, productos: r.rowCount });
+    } catch (err) { err500(res, err, 'Error al aplicar el aumento'); }
+  });
+
+  // ---------- traslados Wheelwright → Pichincha ----------
+  // Cada celda de viaje de la planilla de traslados (pestaña del mes, columna con la fecha) se pasa una sola vez
+  // como 'transferencia'. Si la cantidad de una celda se corrige, se pasa la diferencia.
+  async function sincronizarTraslados() {
+    const cfg = await config();
+    const desde = cfg.traslados_desde || hoyAR();
+    const pr = await pool.query("SELECT local, tipo, url FROM vino_planillas WHERE url IS NOT NULL AND url<>''");
+    const url = (pr.rows.find((r) => r.tipo === 'traslados') || {}).url;
+    if (!url) return { error: 'No hay planilla de traslados configurada' };
+    const filas = marcarSkuUnicos(await leerTraslados(url)).filter((r) => r.fecha >= desde);
+    const vinos = (await pool.query('SELECT * FROM vinos')).rows;
+    const R = resolvedorVinos(vinos);
+    filas.forEach((r) => { const v = R.porSku(r); if (v) R.aprender(r, v); });
+    const out = { leidos: filas.length, aplicados: 0, nuevosEnPichincha: [], sinReconocer: [] };
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const enPich = new Set((await client.query("SELECT vino_id FROM vino_locales WHERE local='Pichincha'")).rows.map((r) => r.vino_id));
+      for (const r of filas) {
+        const v = R.resolver(r);
+        if (!v) { out.sinReconocer.push(`${r.hoja} · ${r.etiqueta || r.sku}`); continue; }
+        const clave = `${norm(r.hoja)}|${r.fecha}|${v.id}`;
+        const prev = (await client.query('SELECT cantidad FROM caja_traslados_aplicados WHERE clave=$1 FOR UPDATE', [clave])).rows[0];
+        const dif = num(r.cantidad) - (prev ? num(prev.cantidad) : 0);
+        if (!dif) continue;
+        const grupo = `trs-${clave}-${Date.now()}`;
+        for (const [lc, c] of [['Wheelwright', -dif], ['Pichincha', dif]]) {
+          await vincularLocal(client, v.id, lc);
+          await client.query(`INSERT INTO vino_movimientos (vino_id, local, tipo, cantidad, costo_unit, fecha, nota, grupo, usuario)
+            VALUES ($1,$2,'transferencia',$3,$4,$5,$6,$7,'planilla de traslados')`,
+            [v.id, lc, c, num(v.costo), r.fecha, `Traslado Wheelwright → Pichincha (${r.hoja}, ${r.fecha.slice(8, 10)}/${r.fecha.slice(5, 7)})`, grupo]);
+        }
+        await client.query(`INSERT INTO caja_traslados_aplicados (clave, vino_id, cantidad, fecha) VALUES ($1,$2,$3,$4)
+          ON CONFLICT (clave) DO UPDATE SET cantidad=EXCLUDED.cantidad`, [clave, v.id, num(r.cantidad), r.fecha]);
+        if (!enPich.has(v.id)) { enPich.add(v.id); out.nuevosEnPichincha.push(v); }
+        out.aplicados++;
+      }
+      await client.query('COMMIT');
+    } catch (err) { await client.query('ROLLBACK'); throw err; } finally { client.release(); }
+    // los vinos que Pichincha no tenía se copian de la planilla madre (Wheelwright costos) a la de Pichincha
+    if (out.nuevosEnPichincha.length) {
+      try { out.copiadosAPlanilla = await copiarAPlanillaPichincha(out.nuevosEnPichincha, pr.rows); }
+      catch (e) { out.errorPlanilla = e.message; }
+    }
+    out.nuevosEnPichincha = out.nuevosEnPichincha.map((v) => v.nombre);
+    return out;
+  }
+
+  async function copiarAPlanillaPichincha(vinosNuevos, planillas) {
+    const urlW = (planillas.find((r) => r.local === 'Wheelwright' && r.tipo === 'catalogo') || {}).url;
+    const urlP = (planillas.find((r) => r.local === 'Pichincha' && r.tipo === 'catalogo') || {}).url;
+    if (!urlW || !urlP) throw new Error('Faltan las planillas de costos de Wheelwright o de Pichincha');
+    const [fw, fp] = await Promise.all([leerHoja(urlW), leerHoja(urlP)]);
+    const cw = columnasCatalogo(fw), cp = columnasCatalogo(fp);
+    const cel = (f, k) => (k >= 0 && f[k] != null ? String(f[k]).trim() : '');
+    const claveFila = (f, c) => claveVino(cel(f, c.etiqueta), cel(f, c.cepa), cel(f, c.bodega));
+    const yaEnP = new Set(fp.slice(cp.h + 1).map((f) => claveFila(f, cp)));
+    const filasW = new Map(fw.slice(cw.h + 1).map((f) => [claveFila(f, cw), f]));
+    const headW = (fw[cw.h] || []).map(norm), headP = (fp[cp.h] || []).map(norm);
+    const nuevas = [];
+    for (const v of vinosNuevos) {
+      const clave = v.clave || claveVino(v.nombre, v.varietal, v.bodega);
+      if (yaEnP.has(clave)) continue;
+      const fW = filasW.get(clave);
+      const fila = headP.map((hP, k) => {
+        if (k === cp.etiqueta) return fW ? cel(fW, cw.etiqueta) : v.nombre;
+        if (k === cp.cepa) return fW ? cel(fW, cw.cepa) : v.varietal || '';
+        if (k === cp.bodega) return fW ? cel(fW, cw.bodega) : v.bodega || '';
+        if (k === cp.tipo) return fW ? cel(fW, cw.tipo) : String(v.tipo || '').toUpperCase();
+        if (k === cp.precio) return fW ? cel(fW, cw.precio) : String(num(v.precio_botella) || '');
+        if (k === cp.costo || (cp.costo < 0 && k === cp.costoAlt)) return fW ? (cel(fW, cw.costo) || cel(fW, cw.costoAlt)) : String(num(v.costo) || '');
+        if (k === cp.sku) return 'V' + String(v.id).padStart(4, '0');
+        if (k === cp.proveedor) return fW ? cel(fW, cw.proveedor) : v.proveedor || '';
+        if (k === cp.region) return fW ? cel(fW, cw.region) : v.region || '';
+        if (!fW || !hP) return '';
+        const kW = headW.indexOf(hP);
+        return kW >= 0 ? cel(fW, kW) : '';
+      });
+      nuevas.push(fila);
+      yaEnP.add(clave);
+    }
+    if (!nuevas.length) return 0;
+    const titulo = fp.hoja.title.replace(/'/g, "''");
+    await sheetsClient().spreadsheets.values.append({
+      spreadsheetId: fp.hoja.id, range: `'${titulo}'!A1`, valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS',
+      requestBody: { values: nuevas },
+    });
+    return nuevas.length;
+  }
+
+  app.post('/api/caja/admin/traslados/sincronizar', requireCajaAdmin, async (req, res) => {
+    try { res.json(await sincronizarTraslados()); } catch (err) { err500(res, err, err.message || 'Error al sincronizar los traslados'); }
+  });
+  // cada 15 minutos (sin el cron de Railway, que reinicia el servidor)
+  if (process.env.GOOGLE_CREDENTIALS) {
+    setInterval(() => { sincronizarTraslados().catch((e) => console.error('Traslados:', e.message)); }, 15 * 60 * 1000).unref();
+  }
+
+  // ---------- página ----------
+  app.get(['/caja', '/caja/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'caja.html')));
+
+  // para pruebas y para la etapa de reportes
+  return { totales, carta, efectivoEsperado, sincronizarTraslados, copiarAPlanillaPichincha, config, hashPass };
+};
+module.exports.hashPass = hashPass;
+module.exports.checkPass = checkPass;
