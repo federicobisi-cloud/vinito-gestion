@@ -100,6 +100,7 @@ function armar(item) {
     if (d.vinos) t.dos(`Descuento vinos ${d.vinos}%`, plata(-c.desc_vinos_monto));
     if (d.resto) t.dos(`Descuento platos ${d.resto}%`, plata(-c.desc_resto_monto));
     if (d.total) t.dos(`Descuento al total ${d.total}%`, plata(-c.desc_total_monto));
+    if (c.servicio) t.dos(`Servicio de mesa ${c.cubiertos} x ${plata(c.servicio_unit)}`, plata(c.servicio));
     t.negrita(true).alto(true).dos('TOTAL', plata(c.total)).alto(false).negrita(false);
     if (c.cubiertos) t.linea(`Cubiertos: ${c.cubiertos}`);
     if (tipo === 'cierre_mesa') {

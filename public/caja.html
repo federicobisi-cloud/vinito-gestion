@@ -235,6 +235,7 @@ function vComanda() {
       ${c.desc_vinos ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento vinos (${c.desc_vinos}%)</span><span>${money(-c.desc_vinos_monto)}</span></div>` : ''}
       ${c.desc_resto ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento platos (${c.desc_resto}%)</span><span>${money(-c.desc_resto_monto)}</span></div>` : ''}
       ${c.desc_total ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento al total (${c.desc_total}%)</span><span>${money(-c.desc_total_monto)}</span></div>` : ''}
+      ${S.servicioUnit ? `<div style="display:flex;justify-content:space-between" class="mut"><span>Servicio de mesa (${c.cubiertos || 0} × ${money(S.servicioUnit)})</span><span>${money(c.servicio)}</span></div>` : ''}
       ${c.pagado ? `<div style="display:flex;justify-content:space-between;font-weight:600"><span>Ya pagado</span><span>${money(c.pagado)}</span></div>` : ''}
       <div style="display:flex;justify-content:space-between;align-items:baseline"><b>Total</b><b style="font-family:'Space Grotesk';font-size:28px">${money(c.total)}</b></div></div>
       <button class="btn big" ${pend ? '' : 'disabled'} onclick="enviar()">Enviar comanda${pend ? ' (' + pend + ')' : ''}</button>
@@ -272,18 +273,20 @@ const mover = () => { const to = $('#moverIn').value; if (!to) return; U.mover =
 function abrirPago() { const c = cuentaSel(); U.pago = { medio: 'Efectivo', partes: c.pagos.length ? Math.max(2, c.pagos.length + 1) : 1, cub: c.cubiertos || 0, cubOk: !!c.pagos.length, comp: 'B', cuit: '', interno: false, persona: '' }; render(); }
 function vPago() {
   const c = cuentaSel(), p = U.pago, m = mesaDe(U.sel);
-  const k = c.pagos.length + 1, parte = p.partes > 1 ? (k >= p.partes ? c.total - c.pagado : Math.round(c.total / p.partes)) : c.total - c.pagado;
+  const totalPago = p.interno ? c.total - c.servicio : c.total - c.servicio + (S.servicioUnit || 0) * p.cub;
+  const k = c.pagos.length + 1, parte = p.partes > 1 ? (k >= p.partes ? totalPago - c.pagado : Math.round(totalPago / p.partes)) : totalPago - c.pagado;
   const precargados = c.cubiertos > 0 && !c.pagos.length;
   const listo = p.interno ? !!p.persona : p.cub >= 1 && (!precargados || p.cubOk);
   const personas = [...S.socios.map((x) => ['Socio', x]), ...S.personal.map((x) => ['Empleado', x.nombre])];
   return `<div class="modal"><div class="dlg" role="dialog" aria-label="Cobrar">
-    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:22px">${p.interno ? 'Consumo interno · ' : 'Cobrar '}${esc(m.nombre)}</h2><b style="font-family:'Space Grotesk';font-size:26px">${money(p.interno ? c.total : parte)}</b></div>
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:22px">${p.interno ? 'Consumo interno · ' : 'Cobrar '}${esc(m.nombre)}</h2><b style="font-family:'Space Grotesk';font-size:26px">${money(p.interno ? totalPago : parte)}</b></div>
+    ${!p.interno && S.servicioUnit ? `<div style="background:var(--bg);padding:8px 12px;border-radius:10px;font-size:13px">Incluye servicio de mesa: ${p.cub} × ${money(S.servicioUnit)} = ${money(S.servicioUnit * p.cub)}</div>` : ''}
     ${(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto) ? `<div style="background:var(--okL);color:var(--ok);padding:8px 12px;border-radius:10px;font-size:13px">Incluye descuentos por ${money(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto)}</div>` : ''}
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[...S.medios, 'Consumo interno'].map((x) => `<button class="pill ${(x === 'Consumo interno' ? p.interno : !p.interno && p.medio === x) ? 'onw' : ''}" style="border-radius:10px;min-height:48px" ${x === 'Consumo interno' && c.pagos.length ? 'disabled' : ''} onclick="${x === 'Consumo interno' ? 'U.pago.interno=true' : `U.pago.interno=false;U.pago.medio='${x}'`};render()">${x}</button>`).join('')}</div>
     ${p.interno ? `<label class="lbl">¿Quién consume?<select class="fld" onchange="U.pago.persona=this.value;render()"><option value="">Elegí socio o empleado</option>${personas.map(([t, n]) => `<option value="${esc(t + '|' + n)}" ${p.persona === t + '|' + n ? 'selected' : ''}>${esc(n)} · ${t}</option>`).join('')}</select></label>
       <div class="note" style="background:var(--bg);padding:10px;border-radius:10px">No suma a las ventas ni entra a la caja. Queda en el reporte de los socios a precio de carta.</div>` : `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--bg);border-radius:10px;padding:10px">
-      <span style="display:flex;flex-direction:column"><b style="font-size:13px">Dividir en partes iguales</b><span class="note">${p.partes > 1 ? `Parte ${k} de ${p.partes} · total ${money(c.total)}${c.pagado ? ' · ya cobrado ' + money(c.pagado) : ''}` : 'Paga uno solo. Subí el número para dividir.'}</span></span>
+      <span style="display:flex;flex-direction:column"><b style="font-size:13px">Dividir en partes iguales</b><span class="note">${p.partes > 1 ? `Parte ${k} de ${p.partes} · total ${money(totalPago)}${c.pagado ? ' · ya cobrado ' + money(c.pagado) : ''}` : 'Paga uno solo. Subí el número para dividir.'}</span></span>
       <span style="display:flex;align-items:center;gap:6px"><button class="qty" aria-label="Menos partes" onclick="U.pago.partes=Math.max(${Math.max(1, k)},U.pago.partes-1);render()">−</button><b>${p.partes}</b><button class="qty" aria-label="Más partes" onclick="U.pago.partes=Math.min(10,U.pago.partes+1);render()">+</button></span></div>
     <div style="display:flex;flex-direction:column;gap:8px"><b style="font-size:13px" class="mut">Cubiertos</b>
       ${precargados ? `<div class="alert amb" role="alert">El mozo cargó ${c.cubiertos} ${c.cubiertos === 1 ? 'cubierto' : 'cubiertos'}. ¿Es correcto?</div>` : ''}
@@ -416,9 +419,10 @@ function vConfig() {
     body = `<section class="card" style="max-width:720px"><h2 class="h2">Caja, turnos y mails</h2>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="lbl">Comisión de tarjeta (débito y crédito) %<input class="fld" id="gCom" value="${esc(c.comision_tarjeta)}"></label>
       <label class="lbl">Cambio sugerido que queda al cerrar<input class="fld" id="gCam" value="${esc(c.cambio_sugerido)}"></label></div>
+      <label class="lbl">Servicio de mesa por comensal<input class="fld" id="gSrv" value="${esc((c.servicio_mesa || {}).monto || 0)}"></label>
       <label class="lbl">Mails que reciben el reporte de cierre (separados por coma)<input class="fld" id="gMails" value="${esc((c.emails_cierre || []).join(', '))}"></label>
       <label class="lbl">Socios (separados por coma)<input class="fld" id="gSoc" value="${esc((c.socios || []).join(', '))}"></label>
-      <div><b style="font-size:13px" class="mut">Turnos</b>${A.locales.map((l) => ((c.turnos || {})[l] || []).map((t) => `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px;margin-top:6px"><span class="mut" style="width:96px;font-size:12px">${l}</span><b style="flex:1">${esc(t.nombre)}</b><span class="mut" style="font-size:12px">${esc(t.horario)}</span><span style="font-size:12px">${t.pasa_mesas ? 'Puede pasar mesas' : 'Cierra con todo cobrado'}</span></div>`).join('')).join('')}</div>
+      <div><b style="font-size:13px" class="mut">Turnos</b>${A.locales.map((l) => ((c.turnos || {})[l] || []).map((t) => `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px;margin-top:6px"><span class="mut" style="width:96px;font-size:12px">${l}</span><b style="flex:1">${esc(t.nombre)}</b><span class="mut" style="font-size:12px">${esc(t.horario)}</span><span style="font-size:12px">${t.pasa_mesas ? 'Puede pasar mesas' : 'Cierra con todo cobrado'}</span><label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" class="gSrvF" value="${esc(t.nombre)}" ${((c.servicio_mesa || {}).franjas || []).includes(t.nombre) ? 'checked' : ''}> Cobra servicio</label></div>`).join('')).join('')}</div>
       <div><button class="btn" onclick="guardarGeneral()">Guardar</button></div></section>`;
   }
   return `<div class="wrap"><nav class="card" style="flex:1 1 200px;max-width:240px;padding:8px;gap:2px">${tabs.map(([k, l]) => `<button class="btn2" style="border:0;text-align:left;min-height:42px;background:${U.adminTab === k ? 'var(--wineL)' : 'transparent'};color:${U.adminTab === k ? '#5A1526' : 'var(--ink)'}" onclick="U.adminTab='${k}';U.edProd=null;render()">${l}</button>`).join('')}</nav>
@@ -432,7 +436,7 @@ async function aumento() { try { const r = await api('/admin/productos/aumento',
 async function guardarUsuario() { try { await api('/admin/usuarios', { body: { nombre: $('#uN').value, login: $('#uL').value, local: $('#uLo').value, rol: $('#uR').value, password: $('#uP').value } }); toast('Usuario guardado'); await cargarAdmin(); } catch (e) { toast(e.message); } }
 async function guardarGeneral() {
   const lista = (v) => v.split(',').map((x) => x.trim()).filter(Boolean);
-  try { await api('/admin/config', { method: 'PUT', body: { comision_tarjeta: num($('#gCom').value), cambio_sugerido: num($('#gCam').value), emails_cierre: lista($('#gMails').value), socios: lista($('#gSoc').value) } }); toast('Configuración guardada'); await cargarAdmin(); } catch (e) { toast(e.message); }
+  try { await api('/admin/config', { method: 'PUT', body: { comision_tarjeta: num($('#gCom').value), cambio_sugerido: num($('#gCam').value), emails_cierre: lista($('#gMails').value), socios: lista($('#gSoc').value), servicio_mesa: { monto: num($('#gSrv').value), franjas: [...new Set([...document.querySelectorAll('.gSrvF:checked')].map((x) => x.value))] } } }); toast('Configuración guardada'); await cargarAdmin(); } catch (e) { toast(e.message); }
 }
 
 // ---------- render ----------
