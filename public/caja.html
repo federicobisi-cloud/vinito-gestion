@@ -47,6 +47,51 @@ header nav button.on{background:#F6F3EE;color:var(--ink)}
 .alert{font-size:14px;font-weight:600;padding:12px;border-radius:10px}.alert.bad{background:var(--wineL);color:#5A1526;border:1.5px solid var(--wine)}.alert.amb{background:var(--ambL);color:#5A2A05;border:1.5px solid var(--amb)}
 .dark{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--ink)}
 .seg{display:flex;flex-wrap:wrap;gap:4px;background:#F1ECE6;padding:4px;border-radius:10px}.seg button{flex:1 1 auto;min-height:34px;padding:0 8px;border:0;border-radius:8px;font-size:12px;font-weight:600;background:transparent;color:var(--mut)}.seg button.on{background:#fff;color:var(--ink)}
+/* ---------- pantalla completa: nada se desplaza salvo las listas largas ---------- */
+html,body{height:100%}body{overflow:hidden}
+#app{height:100vh;display:flex;flex-direction:column}
+header{flex:0 0 auto;padding:8px 14px}
+.wrap{flex:1;min-height:0;overflow-y:auto;align-content:flex-start}
+.salon{flex:1;min-height:0;display:grid;grid-template-columns:minmax(270px,29fr) minmax(0,43fr) minmax(310px,28fr);gap:12px;padding:12px}
+.col{min-height:0;overflow:hidden;gap:10px;padding:14px}
+.row-between{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.scroll{overflow-y:auto;min-height:0;overscroll-behavior:contain}
+.planbox{flex:1;min-height:0;container-type:size;display:flex;align-items:center;justify-content:center}
+.plan{width:auto;flex:0 0 auto}
+.leyenda{display:flex;gap:12px;font-size:12px}
+.carta{flex:1;min-height:0;display:grid;grid-template-columns:minmax(130px,170px) 1fr;gap:10px}
+.cats{display:flex;flex-direction:column;gap:3px;padding-right:4px;border-right:1px solid var(--line)}
+.cats button{text-align:left;min-height:36px;padding:6px 10px;border:0;border-radius:8px;background:transparent;font-size:13px;font-weight:600;color:var(--ink);line-height:1.2}
+.cats button:hover{background:var(--bg)}.cats button.on{background:var(--ink);color:#fff}
+.prods{align-content:start;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding-right:2px}
+.prod{min-height:88px;padding:9px 11px}
+.lineas{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:8px}
+.line{gap:5px;padding-bottom:6px}
+.ln{font-weight:600;font-size:14px;line-height:1.25}
+.qty{width:30px;height:30px}
+.mini{min-height:30px;padding:0 9px;border-radius:7px;border:1px solid #DDD5CC;background:#fff;font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap}
+.vacio{padding:24px 10px;text-align:center;border:1.5px dashed #DDD5CC;border-radius:12px}
+.pie{display:flex;flex-direction:column;gap:5px;font-size:13px;border-top:1px solid var(--line);padding-top:8px;flex:0 0 auto}
+.tl{display:flex;justify-content:space-between;gap:8px}
+.total{font-family:'Space Grotesk',sans-serif;font-size:26px}
+.dsels{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:4px}
+.dsel{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--mut);font-weight:600}.dsel select{width:100%}
+.btn.big{min-height:48px}
+.dlg{max-height:96vh;padding:18px 20px;gap:12px}
+.cats button,.lineas>*,.seg button{flex-shrink:0}
+.prods{grid-auto-rows:max-content}
+.prod .d{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* pantallas bajas (1366×768): todo un poco más compacto */
+@media (max-height:800px){.col{padding:12px;gap:8px}.prod{min-height:80px}.btn.big{min-height:44px}.total{font-size:23px}.salon{gap:10px;padding:10px}}
+/* modo táctil (PC de mozos all in one): todo más grande para el dedo */
+body.tactil .qty{width:42px;height:42px;font-size:20px}
+body.tactil .mini{min-height:42px;padding:0 14px;font-size:14px}
+body.tactil .cats button{min-height:48px;font-size:15px}
+body.tactil .prod{min-height:104px}body.tactil .prod .n{font-size:16px}
+body.tactil .btn.big{min-height:58px;font-size:17px}
+body.tactil .seg button{min-height:44px;font-size:14px}
+body.tactil .mesa b{font-size:17px!important}
+body.tactil .fs{min-height:42px;font-size:15px}
 </style>
 </head>
 <body>
@@ -133,6 +178,7 @@ function vHeader() {
     <nav>${navs.map(([k, l]) => `<button class="${U.vista === k ? 'on' : ''}" onclick="ir('${k}')">${l}</button>`).join('')}</nav>
     <span style="font-size:12px;color:#D9D2CB">Vinito ${esc(S.local)} · ${S.turno ? `Turno #${S.turno.numero} · ${esc(S.turno.franja)}` : 'Sin turno abierto'}</span></div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:13px;color:#D9D2CB">
+    <button class="btn2" style="background:transparent;color:#F6F3EE;border-color:#5C5350" title="Botones más grandes para pantallas táctiles" onclick="tactil(!document.body.classList.contains('tactil'))">${document.body.classList.contains('tactil') ? 'Modo mouse' : 'Modo táctil'}</button>
     <span style="color:#F6F3EE;font-weight:600">${esc(S.usuario.nombre)}</span>
     ${esMozo() || !S.turno ? (S.turno ? '' : `<button class="btn w" style="min-height:34px" onclick="ir('salon')">Volver a abrir turno</button>`) : '<button class="btn w" style="min-height:34px" onclick="abrirCierre()">Cerrar turno</button>'}
     <button class="btn2" style="background:transparent;color:#F6F3EE;border-color:#5C5350" onclick="salir()">Salir</button></div></header>`;
@@ -150,16 +196,17 @@ function vSalon() {
     const mini = esCopa(m.id) ? (c ? c.items.reduce((a, i) => a + i.cantidad, 0) + ' bot.' : 'botellas para copas') : !c ? m.lugares + 'p' : c.pagos.length ? 'pagando' : '$' + Math.round(c.total / 1000) + 'k';
     return `<button class="mesa ${cls} ${U.sel === m.id ? 'sel' : ''}" aria-label="${esc(m.nombre)}" style="left:${m.x}%;top:${m.y}%;width:${m.w}%;height:${m.h}%;border-radius:${m.redonda ? '999px' : '6px'}" onclick="U.sel='${m.id}';U.mover=false;render()"><b style="font-size:${m.corto.length > 3 ? 11 : 14}px">${esc(m.corto)}</b><small>${mini}</small></button>`;
   }).join('');
-  return `<div class="wrap">
-  <section class="card" style="flex:1 1 360px;max-width:520px;min-width:300px">
-    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2">Mesas · ${esc(S.local)}</h2><span class="mut" style="font-size:12px">${mesas.length} mesas · ${mesas.reduce((a, m) => a + m.lugares, 0)} lugares</span></div>
-    <div class="seg">${sectores.map((s) => `<button class="${U.sector === s ? 'on' : ''}" onclick="elegirSector('${esc(s)}')">${esc(s)}</button>`).join('')}</div>
-    <div class="plan" style="aspect-ratio:${aspect}">${planMesas}</div>
-    <div style="display:flex;gap:12px;font-size:12px" class="mut"><span>□ Libre</span><span style="color:var(--wine)">■ Ocupada</span><span style="color:var(--amb)">■ Precuenta</span></div>
+  const ocupadas = S.cuentas.filter((c) => !esCopa(c.mesa_id)).length;
+  return `<main class="salon">
+  <section class="card col">
+    <div class="row-between"><h2 class="h2">Mesas</h2><span class="mut" style="font-size:12px">${ocupadas} ${ocupadas === 1 ? 'ocupada' : 'ocupadas'} · ${mesas.length} en ${esc(U.sector)}</span></div>
+    <div class="seg">${sectores.map((s) => `<button class="${U.sector === s ? 'on' : ''}" onclick="elegirSector('${esc(s)}')">${esc(s)}${S.cuentas.some((c) => mesaDe(c.mesa_id).sector === s && !esCopa(c.mesa_id)) ? ' •' : ''}</button>`).join('')}</div>
+    <div class="planbox"><div class="plan" style="aspect-ratio:${aspect};width:min(100cqw, calc(100cqh * ${aspect}))">${planMesas}</div></div>
+    <div class="leyenda mut"><span>□ Libre</span><span style="color:var(--wine)">■ Ocupada</span><span style="color:var(--amb)">■ Precuenta</span></div>
   </section>
   ${vCarta()}
   ${vComanda()}
-  </div>`;
+  </main>`;
 }
 function elegirSector(s) { U.sector = s; if (mesaDe(U.sel).sector !== s) U.sel = (S.mesas.find((m) => m.sector === s) || {}).id; U.mover = false; render(); }
 function itemsCarta() {
@@ -179,13 +226,15 @@ function vCarta() {
   const q = U.q.trim().toLowerCase();
   const lista = (q ? todos.filter((i) => (i.nombre + ' ' + i.det).toLowerCase().includes(q)) : todos.filter((i) => i.cat === U.cat))
     .sort((a, b) => (b.ok - a.ok));
-  return `<section class="card" style="flex:999 1 320px;min-width:0">
-    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><h2 class="h2">Productos</h2>
-    <input class="fld" style="flex:0 1 280px;min-height:40px" placeholder="Buscar producto…" aria-label="Buscar producto" value="${esc(U.q)}" oninput="U.q=this.value;renderKeep(this)"></div>
-    <div style="display:flex;flex-wrap:wrap;gap:8px">${cats.map((c) => `<button class="pill ${!q && U.cat === c ? 'on' : ''}" onclick="U.cat='${esc(c)}';U.q='';render()">${esc(c)}</button>`).join('')}</div>
-    <div class="prods">${lista.map((i) => `<button class="prod" ${i.ok ? '' : 'disabled'} onclick="agregar('${i.tipo}',${i.id})">
-      <span style="display:flex;flex-direction:column;gap:2px"><span class="n">${esc(i.nombre)}</span><span class="d">${esc(i.det)}</span>${i.stock ? `<span class="stock ${i.low ? 'low' : ''}">${esc(i.stock)}</span>` : ''}</span>
-      <span style="display:flex;width:100%;justify-content:space-between;align-items:center"><b>${money(i.precio)}</b><span class="tag ${i.destino}">${SECT[i.destino]}</span></span></button>`).join('') || '<p class="note">Sin productos.</p>'}</div>
+  return `<section class="card col">
+    <div class="row-between"><h2 class="h2">Productos</h2>
+    <input class="fld" style="flex:0 1 300px;min-height:38px" placeholder="Buscar producto…" aria-label="Buscar producto" value="${esc(U.q)}" oninput="U.q=this.value;renderKeep(this)"></div>
+    <div class="carta">
+      <nav class="cats scroll" data-scroll="cats">${cats.map((c) => `<button class="${!q && U.cat === c ? 'on' : ''}" onclick="U.cat='${esc(c)}';U.q='';render()">${esc(c)}</button>`).join('')}</nav>
+      <div class="prods scroll" data-scroll="prods-${esc(q ? 'q' : U.cat)}">${lista.map((i) => `<button class="prod" ${i.ok ? '' : 'disabled'} onclick="agregar('${i.tipo}',${i.id})">
+        <span style="display:flex;flex-direction:column;gap:2px"><span class="n">${esc(i.nombre)}</span>${i.det ? `<span class="d">${esc(i.det)}</span>` : ''}${i.stock ? `<span class="stock ${i.low ? 'low' : ''}">${esc(i.stock)}</span>` : ''}</span>
+        <span style="display:flex;width:100%;justify-content:space-between;align-items:center"><b>${money(i.precio)}</b><span class="tag ${i.destino}">${SECT[i.destino]}</span></span></button>`).join('') || '<p class="note">Sin productos.</p>'}</div>
+    </div>
   </section>`;
 }
 function renderKeep(el) { const pos = el.selectionStart; render(); const n = document.querySelector('input[aria-label="Buscar producto"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
@@ -202,59 +251,53 @@ function vComanda() {
   if (esCopa(U.sel)) return vComandaCopa(m, c);
   const pend = c ? c.items.filter((i) => !i.enviado).reduce((a, i) => a + i.cantidad, 0) : 0;
   const otras = S.mesas.filter((x) => x.id !== U.sel);
-  const lineas = c ? c.items.map((it, i) => `<div class="line">
-    <div style="display:flex;align-items:center;gap:10px">
-      ${it.enviado ? `<b style="min-width:36px">${it.cantidad} ×</b>` : `<span style="display:flex;align-items:center;gap:4px"><button class="qty" aria-label="Restar uno" onclick="cant(${it.id},${it.cantidad - 1})">−</button><b style="min-width:18px;text-align:center">${it.cantidad}</b><button class="qty" aria-label="Sumar uno" onclick="cant(${it.id},${it.cantidad + 1})">+</button></span>`}
-      <span style="flex:1;min-width:0;display:flex;flex-direction:column"><span style="font-weight:600;font-size:14px">${esc(it.nombre)}</span>
-      <span style="font-size:11px;color:${it.enviado ? 'var(--mut)' : 'var(--bad)'}">${SECT[it.destino]} · ${it.enviado ? 'enviado' : 'sin enviar'}</span>
-      ${it.nota ? `<span style="font-size:12px;color:var(--wine);font-weight:600">Nota: ${esc(it.nota)}</span>` : ''}</span>
-      <b style="font-size:14px">${money(it.precio * it.cantidad)}</b></div>
-    <div style="display:flex;justify-content:flex-end;gap:6px">${it.enviado ? (esMozo() ? '' : `<button class="btn2" style="color:var(--bad)" onclick="U.anularIdx=${it.id};U.notaIdx=null;render()">Anular</button>`) : `<button class="btn2" onclick="U.notaIdx=${it.id};U.notaTxt=${esc(JSON.stringify(it.nota || ''))};U.anularIdx=null;render()">${it.nota ? 'Editar nota' : 'Agregar nota'}</button>`}</div>
-    ${U.notaIdx === it.id ? `<div style="display:flex;gap:6px"><input class="fs" style="flex:1" id="notaIn" placeholder="Ej.: sin sal, punto jugoso, sin hielo" value="${esc(U.notaTxt)}"><button class="btn2" style="background:var(--ink);color:#fff" onclick="guardarNota(${it.id})">Guardar</button></div>` : ''}
+  const lineas = c ? c.items.map((it) => `<div class="line">
+    <div style="display:flex;align-items:center;gap:8px">
+      ${it.enviado ? `<b style="min-width:30px">${it.cantidad} ×</b>` : `<span style="display:flex;align-items:center;gap:3px"><button class="qty" aria-label="Restar uno" onclick="cant(${it.id},${it.cantidad - 1})">−</button><b style="min-width:16px;text-align:center">${it.cantidad}</b><button class="qty" aria-label="Sumar uno" onclick="cant(${it.id},${it.cantidad + 1})">+</button></span>`}
+      <span style="flex:1;min-width:0;display:flex;flex-direction:column"><span class="ln">${esc(it.nombre)}</span>
+      <span style="font-size:11px;color:${it.enviado ? 'var(--mut)' : 'var(--bad)'}">${SECT[it.destino]} · ${it.enviado ? 'enviado' : 'sin enviar'}${it.nota ? ` · <b style="color:var(--wine)">${esc(it.nota)}</b>` : ''}</span></span>
+      <b style="font-size:14px;white-space:nowrap">${money(it.precio * it.cantidad)}</b>
+      ${it.enviado ? (esMozo() ? '' : `<button class="mini" style="color:var(--bad)" title="Anular" onclick="U.anularIdx=${it.id};U.notaIdx=null;render()">Anular</button>`) : `<button class="mini" title="Nota para cocina o barra" onclick="U.notaIdx=${it.id};U.notaTxt=${esc(JSON.stringify(it.nota || ''))};U.anularIdx=null;render()">Nota</button>`}</div>
+    ${U.notaIdx === it.id ? `<div style="display:flex;gap:6px"><input class="fs" style="flex:1" id="notaIn" placeholder="Ej.: sin sal, punto jugoso, sin hielo" value="${esc(U.notaTxt)}" onkeydown="if(event.key==='Enter')guardarNota(${it.id})"><button class="btn2" style="background:var(--ink);color:#fff" onclick="guardarNota(${it.id})">Guardar</button></div>` : ''}
     ${U.anularIdx === it.id ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--wineL);border-radius:10px;padding:8px"><b style="font-size:12px;color:#5A1526">Motivo</b>
-      <select class="fs" id="motivoIn" style="flex:1 1 150px">${S.motivos.map((x) => `<option>${esc(x)}</option>`).join('')}</select>
+      <select class="fs" id="motivoIn" style="flex:1 1 140px">${S.motivos.map((x) => `<option>${esc(x)}</option>`).join('')}</select>
       <button class="btn2" style="background:var(--wine);color:#fff;border-color:var(--wine)" onclick="anular(${it.id})">Anular</button><button class="btn2" onclick="U.anularIdx=null;render()">No</button></div>` : ''}
   </div>`).join('') : '';
-  const dRow = (k, cur) => [0, 10, 15, 20, 25].map((v) => `<button class="pill ${cur === v ? 'ong' : ''}" style="min-height:32px;padding:0 10px" onclick="desc('${k}',${v})">${v ? v + '%' : '—'}</button>`).join('');
-  return `<aside class="card" style="flex:1 1 320px;max-width:420px;min-width:300px">
-    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">${esc(m.nombre)}</h2>
-    <span class="tag ${c ? 'barra' : ''}" style="background:${c ? (c.precuenta ? 'var(--ambL)' : 'var(--wineL)') : '#F1ECE6'}">${c ? (c.precuenta ? 'Precuenta' : 'Ocupada') : 'Libre'}</span></div>
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><span class="mut" style="font-size:12px">${c ? 'Comanda #' + c.numero + ' · ' : ''}${m.lugares || ''} lugares</span>
-    ${c ? `<span style="display:flex;align-items:center;gap:6px;font-size:12px" class="mut">Cubiertos <button class="qty" aria-label="Restar cubierto" onclick="cubiertos(${c.cubiertos - 1})">−</button><b style="color:var(--ink)">${c.cubiertos || '—'}</b><button class="qty" aria-label="Sumar cubierto" onclick="cubiertos(${c.cubiertos + 1})">+</button></span>` : ''}</div>
-    ${c && !esMozo() ? `<div style="display:flex;flex-direction:column;gap:8px"><button class="btn2" style="align-self:flex-start" onclick="U.mover=!U.mover;render()">${U.mover ? 'Cancelar' : 'Mover o unir mesa'}</button>
-      ${U.mover ? `<div style="display:flex;gap:6px;background:var(--bg);padding:8px;border-radius:10px"><select class="fs" id="moverIn" style="flex:1"><option value="">Elegí la mesa de destino</option>${otras.map((x) => `<option value="${x.id}">${esc(x.nombre)}${cuentaDe(x.id) ? ' · ocupada (se unen)' : ' · libre'}</option>`).join('')}</select><button class="btn2" style="background:var(--ink);color:#fff" onclick="mover()">Confirmar</button></div>` : ''}</div>` : ''}
-    <div style="border-top:1px solid var(--line)"></div>
-    ${c && c.items.length ? `<div style="display:flex;flex-direction:column;gap:8px">${lineas}</div>
-      ${esMozo() ? '' : `<div style="background:var(--bg);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px"><b style="font-size:13px">Descuentos de la mesa</b>
-      <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="mut" style="width:46px;font-size:12px">Vinos</span>${dRow('desc_vinos', c.desc_vinos)}</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="mut" style="width:46px;font-size:12px">Platos</span>${dRow('desc_resto', c.desc_resto)}</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="mut" style="width:46px;font-size:12px">Total</span>${dRow('desc_total', c.desc_total)}</div></div>`}`
-      : `<div style="padding:30px 10px;text-align:center;border:1.5px dashed #DDD5CC;border-radius:12px" class="mut">Mesa libre. Tocá un producto para abrirla.</div>`}
-    ${c ? `<div style="display:flex;flex-direction:column;gap:5px;font-size:13px">
-      <div style="display:flex;justify-content:space-between" class="mut"><span>Vinos</span><span>${money(c.vinos)}</span></div>
-      <div style="display:flex;justify-content:space-between" class="mut"><span>Resto del consumo</span><span>${money(c.resto)}</span></div>
-      ${c.desc_vinos ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento vinos (${c.desc_vinos}%)</span><span>${money(-c.desc_vinos_monto)}</span></div>` : ''}
-      ${c.desc_resto ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento platos (${c.desc_resto}%)</span><span>${money(-c.desc_resto_monto)}</span></div>` : ''}
-      ${c.desc_total ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento al total (${c.desc_total}%)</span><span>${money(-c.desc_total_monto)}</span></div>` : ''}
-      ${S.servicioUnit ? `<div style="display:flex;justify-content:space-between" class="mut"><span>Servicio de mesa (${c.cubiertos || 0} × ${money(S.servicioUnit)})</span><span>${money(c.servicio)}</span></div>` : ''}
-      ${c.pagado ? `<div style="display:flex;justify-content:space-between;font-weight:600"><span>Ya pagado</span><span>${money(c.pagado)}</span></div>` : ''}
-      <div style="display:flex;justify-content:space-between;align-items:baseline"><b>Total</b><b style="font-family:'Space Grotesk';font-size:28px">${money(c.total)}</b></div></div>
+  const dSel = (k, label, cur) => `<label class="dsel"><span>${label}</span><select class="fs" onchange="desc('${k}',+this.value)">${[0, 5, 10, 15, 20, 25, 30, 50, 100].map((v) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${v ? v + '%' : '—'}</option>`).join('')}</select></label>`;
+  const fila = (l, v, st = '') => `<div class="tl" style="${st}"><span>${l}</span><span>${v}</span></div>`;
+  return `<aside class="card col">
+    <div class="row-between"><h2 class="h2" style="font-size:20px">${esc(m.nombre)}</h2>
+    <span class="tag" style="background:${c ? (c.precuenta ? 'var(--ambL)' : 'var(--wineL)') : '#F1ECE6'};color:${c ? (c.precuenta ? '#5A2A05' : '#5A1526') : 'var(--mut)'}">${c ? (c.precuenta ? 'Precuenta' : 'Ocupada') : 'Libre'}</span></div>
+    <div class="row-between" style="flex-wrap:wrap;gap:6px"><span class="mut" style="font-size:12px">${c ? 'Comanda #' + c.numero + ' · ' : ''}${m.lugares || ''} lugares</span>
+    ${c ? `<span style="display:flex;align-items:center;gap:5px;font-size:12px" class="mut">Cubiertos <button class="qty" aria-label="Restar cubierto" onclick="cubiertos(${c.cubiertos - 1})">−</button><b style="color:var(--ink);min-width:14px;text-align:center">${c.cubiertos || '—'}</b><button class="qty" aria-label="Sumar cubierto" onclick="cubiertos(${c.cubiertos + 1})">+</button></span>` : ''}
+    ${c && !esMozo() ? `<button class="mini" onclick="U.mover=!U.mover;render()">${U.mover ? 'Cancelar' : 'Mover / unir'}</button>` : ''}</div>
+    ${U.mover && c ? `<div style="display:flex;gap:6px;background:var(--bg);padding:8px;border-radius:10px"><select class="fs" id="moverIn" style="flex:1"><option value="">Mesa de destino</option>${otras.map((x) => `<option value="${x.id}">${esc(x.nombre)}${cuentaDe(x.id) ? ' · ocupada (se unen)' : ' · libre'}</option>`).join('')}</select><button class="btn2" style="background:var(--ink);color:#fff" onclick="mover()">Confirmar</button></div>` : ''}
+    <div class="lineas scroll" data-scroll="lineas-${U.sel}">${c && c.items.length ? lineas : `<div class="vacio mut">${c ? 'Sin productos.' : 'Mesa libre. Tocá un producto para abrirla.'}</div>`}</div>
+    ${c ? `<div class="pie">
+      ${c.items.length && !esMozo() ? `<div class="dsels">${dSel('desc_vinos', 'Desc. vinos', c.desc_vinos)}${dSel('desc_resto', 'Desc. platos', c.desc_resto)}${dSel('desc_total', 'Desc. total', c.desc_total)}</div>` : ''}
+      ${fila('Vinos', money(c.vinos), 'color:var(--mut)')}${fila('Resto del consumo', money(c.resto), 'color:var(--mut)')}
+      ${c.desc_vinos ? fila(`Descuento vinos (${c.desc_vinos}%)`, money(-c.desc_vinos_monto), 'color:var(--ok);font-weight:600') : ''}
+      ${c.desc_resto ? fila(`Descuento platos (${c.desc_resto}%)`, money(-c.desc_resto_monto), 'color:var(--ok);font-weight:600') : ''}
+      ${c.desc_total ? fila(`Descuento al total (${c.desc_total}%)`, money(-c.desc_total_monto), 'color:var(--ok);font-weight:600') : ''}
+      ${S.servicioUnit ? fila(`Servicio de mesa (${c.cubiertos || 0} × ${money(S.servicioUnit)})`, money(c.servicio), 'color:var(--mut)') : ''}
+      ${c.pagado ? fila('Ya pagado', money(c.pagado), 'font-weight:600') : ''}
+      <div class="tl" style="align-items:baseline"><b>Total</b><b class="total">${money(c.total)}</b></div>
       <button class="btn big" ${pend ? '' : 'disabled'} onclick="enviar()">Enviar comanda${pend ? ' (' + pend + ')' : ''}</button>
-      ${esMozo() ? '<p class="note">El cobro y los cambios de la mesa los hace el encargado desde la caja principal.</p>' : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      ${esMozo() ? '<p class="note" style="text-align:center">El cobro y los cambios de la mesa los hace el encargado.</p>' : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <button class="btn big" style="background:var(--ambL);color:#5A2A05;border:1.5px solid var(--amb)" onclick="precuenta()">Precuenta</button>
-        <button class="btn w big" ${pend || !c.items.length ? 'disabled' : ''} onclick="abrirPago()">Cobrar</button></div>`}` : ''}
+        <button class="btn w big" ${pend || !c.items.length ? 'disabled' : ''} onclick="abrirPago()">Cobrar</button></div>`}</div>` : ''}
   </aside>`;
 }
 const cuentaSel = () => cuentaDe(U.sel);
 function vComandaCopa(m, c) {
   const pend = c ? c.items.filter((i) => !i.enviado).reduce((a, i) => a + i.cantidad, 0) : 0;
-  return `<aside class="card" style="flex:1 1 320px;max-width:420px;min-width:300px">
+  return `<aside class="card col">
     <h2 class="h2" style="font-size:20px">Vino por copa</h2>
     <p class="note" style="background:var(--bg);padding:10px;border-radius:10px">Cargá acá las botellas que se abren para vender por copa. No se cobran: se descuentan del stock y quedan registradas en el turno. Las copas se cobran en cada mesa como <b>Copa de vino</b>.</p>
-    ${c && c.items.length ? `<div style="display:flex;flex-direction:column;gap:8px">${c.items.map((it) => `<div class="line"><div style="display:flex;align-items:center;gap:10px">
+    ${c && c.items.length ? `<div class="lineas scroll">${c.items.map((it) => `<div class="line"><div style="display:flex;align-items:center;gap:10px">
       <span style="display:flex;align-items:center;gap:4px"><button class="qty" aria-label="Restar uno" onclick="cant(${it.id},${it.cantidad - 1})">−</button><b style="min-width:18px;text-align:center">${it.cantidad}</b><button class="qty" aria-label="Sumar uno" onclick="cant(${it.id},${it.cantidad + 1})">+</button></span>
       <span style="flex:1;font-weight:600;font-size:14px">${esc(it.nombre)}</span></div></div>`).join('')}</div>`
-      : `<div style="padding:30px 10px;text-align:center;border:1.5px dashed #DDD5CC;border-radius:12px" class="mut">Tocá un vino para abrir una botella.</div>`}
+      : `<div class="lineas"><div class="vacio mut">Tocá un vino para abrir una botella.</div></div>`}
     <button class="btn w big" ${pend ? '' : 'disabled'} onclick="enviarCopa()">Abrir ${pend || ''} ${pend === 1 ? 'botella' : 'botellas'} para copas</button>
   </aside>`;
 }
@@ -456,6 +499,12 @@ async function guardarGeneral() {
 // ---------- render ----------
 function render() {
   const app = $('#app');
+  const pos = {};
+  document.querySelectorAll('[data-scroll]').forEach((el) => { pos[el.dataset.scroll] = el.scrollTop; });
+  renderSinScroll(app);
+  document.querySelectorAll('[data-scroll]').forEach((el) => { if (pos[el.dataset.scroll]) el.scrollTop = pos[el.dataset.scroll]; });
+}
+function renderSinScroll(app) {
   if (!S) { app.innerHTML = vLogin(); return; }
   if (!S.turno && esAdmin() && U.vista === 'config') { app.innerHTML = vHeader() + vConfig(); return; }
   if (!S.turno) { app.innerHTML = esMozo() ? vEspera() : vApertura(); return; }
@@ -464,6 +513,9 @@ function render() {
   const main = U.vista === 'caja' ? vCaja() : U.vista === 'config' ? vConfig() : vSalon();
   app.innerHTML = vHeader() + main + (U.pago && cuentaSel() ? vPago() : '') + (U.cierre ? vCierre() : '');
 }
+// modo táctil: se recuerda en cada PC; arranca solo si la pantalla es táctil
+function tactil(on) { document.body.classList.toggle('tactil', on); try { localStorage.setItem('cajaTactil', on ? '1' : '0'); } catch (e) {} render(); }
+(function () { let v = null; try { v = localStorage.getItem('cajaTactil'); } catch (e) {} document.body.classList.toggle('tactil', v ? v === '1' : matchMedia('(pointer: coarse)').matches); })();
 cargar();
 setInterval(() => { if (S && !U.pago && !U.cierre && U.notaIdx == null && U.anularIdx == null && document.activeElement.tagName !== 'INPUT') cargar(); }, 15000);
 </script>
