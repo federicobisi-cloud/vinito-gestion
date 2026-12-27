@@ -93,7 +93,9 @@ function armar(item) {
   } else if (tipo === 'precuenta' || tipo === 'cierre_mesa') {
     t.centro(true).negrita(true).grande(true).linea('VINITO').grande(false);
     t.linea(tipo === 'precuenta' ? 'PRECUENTA' : 'CIERRE DE MESA').negrita(false);
-    t.linea(`${c.mesa || ''} · Comanda #${c.comanda || ''}`).linea(hora(c.hora)).centro(false).sep();
+    t.linea(`${c.mesa || ''} · Comanda #${c.comanda || ''}`).linea(hora(c.hora));
+    if (c.mozo) t.linea('Mozo: ' + c.mozo);
+    t.centro(false).sep();
     for (const l of c.lineas || []) t.dos(`${l.cantidad} x ${l.nombre}`, plata(l.importe));
     t.sep();
     const d = c.descuentos || {};

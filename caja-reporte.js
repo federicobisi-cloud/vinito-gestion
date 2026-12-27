@@ -33,7 +33,7 @@ async function armarReporte(pool, turnoId, h) {
   // ---- ventas (mesas cobradas) ----
   const vinos = new Map(), resto = new Map(), copas = { cant: 0, ingreso: 0 };
   let ventasCarta = 0, descuentos = 0, servicio = 0, ventasNetas = 0, cubiertos = 0, mesas = 0, comisionTotal = 0;
-  const desc = { vinos: 0, platos: 0, total: 0 }, descMesas = [];
+  const desc = { vinos: 0, platos: 0, total: 0 }, descMesas = [], porMozo = new Map();
   const internos = [], copasAbiertas = new Map();
   for (const c of cuentas) {
     const its = items.filter((i) => i.cuenta_id === c.id);
@@ -53,10 +53,11 @@ async function armarReporte(pool, turnoId, h) {
     if (c.estado !== 'cobrada') continue;
     const tot = totales(c, its, srv);
     mesas++; cubiertos += n(c.cubiertos);
+    { const k = c.mozo || 'Sin asignar', pm = porMozo.get(k) || { mozo: k, mesas: 0, cub: 0, ventas: 0, desc: 0 }; pm.mesas++; pm.cub += n(c.cubiertos); pm.ventas += tot.total; pm.desc += tot.desc_vinos_monto + tot.desc_resto_monto + tot.desc_total_monto; porMozo.set(k, pm); }
     ventasCarta += tot.vinos + tot.resto; servicio += tot.servicio; ventasNetas += tot.total;
     const d = tot.desc_vinos_monto + tot.desc_resto_monto + tot.desc_total_monto;
     descuentos += d; desc.vinos += tot.desc_vinos_monto; desc.platos += tot.desc_resto_monto; desc.total += tot.desc_total_monto;
-    if (d) descMesas.push({ mesa: c.mesa, hora: c.cerrada_at, por: c.cerrada_por, vinos: n(c.desc_vinos), platos: n(c.desc_resto), total: n(c.desc_total), monto: d });
+    if (d) descMesas.push({ mozo: c.mozo, mesa: c.mesa, hora: c.cerrada_at, por: c.cerrada_por, vinos: n(c.desc_vinos), platos: n(c.desc_resto), total: n(c.desc_total), monto: d });
     const comCta = pagosCta.filter((p) => p.cuenta_id === c.id).reduce((a, p) => a + n(p.monto) * n(p.comision_pct) / 100, 0);
     comisionTotal += comCta;
     // cada línea con su parte de descuento y de comisión de tarjeta
@@ -148,6 +149,9 @@ async function armarReporte(pool, turnoId, h) {
   cuerpo.push(seccion('Ventas por medio de pago', mediosArr.length ? tabla([['Medio'], ['Cobros', 1], ['Monto', 1], ['Comisión', 1], ['Neto', 1]],
     mediosArr.map((m) => `<tr>${td(esc(m.medio))}${td(m.n, 1)}${td(plata(m.monto), 1)}${td(m.com ? plata(-m.com) : '—', 1, m.com ? `color:${C.bad}` : '')}${td(plata(m.monto - m.com), 1)}</tr>`),
     [['Total'], [mediosArr.reduce((a, m) => a + m.n, 0), 1], [plata(cobrado), 1], [plata(-comisionTotal), 1], [plata(cobrado - comisionTotal), 1]]) : vacio('No hubo cobros.')));
+  const mozosArr = [...porMozo.values()].sort((a, b) => b.ventas - a.ventas);
+  cuerpo.push(seccion('Ventas por mozo', mozosArr.length ? tabla([['Mozo'], ['Mesas', 1], ['Cubiertos', 1], ['Ventas', 1], ['Ticket promedio', 1], ['Descuentos', 1]],
+    mozosArr.map((m) => `<tr>${td(esc(m.mozo))}${td(m.mesas, 1)}${td(m.cub, 1)}${td(plata(m.ventas), 1)}${td(plata(m.mesas ? m.ventas / m.mesas : 0), 1)}${td(m.desc ? plata(m.desc) : '—', 1)}</tr>`)) : vacio('No hubo mesas cobradas.')));
   cuerpo.push(seccion('Negativos (anulaciones)', negativos.length ? tabla([['Hora'], ['Mesa'], ['Producto'], ['Cant.', 1], ['Importe', 1], ['Motivo'], ['Anuló']],
     negativos.map((x) => `<tr>${td(hora(x.hora))}${td(esc(x.mesa))}${td(esc(x.producto))}${td(x.cant, 1)}${td(plata(x.importe), 1, `color:${C.bad}`)}${td(esc(x.motivo))}${td(esc(x.por))}</tr>`),
     [['Total'], [''], [''], [negativos.reduce((a, x) => a + x.cant, 0), 1], [plata(negTotal), 1], [''], ['']]) : vacio('No hubo negativos en este turno.'),

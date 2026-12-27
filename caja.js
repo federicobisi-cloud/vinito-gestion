@@ -33,6 +33,8 @@ const CONFIG_INICIAL = {
   emails_cierre: [],
   envio_auto: true,
   socios: ['Fede', 'Bocha', 'Martín', 'Ivo', 'Matías', 'Juan', 'Nico'],
+  // mozos que el encargado puede asignar a cada mesa
+  mozos: ['Donato', 'Luciano', 'Catriel', 'Nadia'],
   turnos: {
     Wheelwright: [{ nombre: 'Mañana/mediodía', horario: '08:00 a 16:00', pasa_mesas: true }, { nombre: 'Tarde/noche', horario: '16:00 a 02:00', pasa_mesas: false }],
     Pichincha: [{ nombre: 'Noche', horario: '19:00 a 02:00', pasa_mesas: false }],
@@ -177,6 +179,7 @@ module.exports = function montarCaja(app, pool, h) {
     await pool.query('ALTER TABLE caja_productos ADD COLUMN IF NOT EXISTS origen TEXT');
     await pool.query('ALTER TABLE caja_items ADD COLUMN IF NOT EXISTS anulado_mesa TEXT');
     await pool.query('ALTER TABLE caja_mesas ADD COLUMN IF NOT EXISTS extra BOOLEAN DEFAULT false');
+    await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS mozo TEXT');
     await pool.query(`CREATE TABLE IF NOT EXISTS caja_reportes (
       turno_id INTEGER PRIMARY KEY REFERENCES caja_turnos(id), asunto TEXT, html TEXT, destinatarios TEXT,
       enviado_at TIMESTAMPTZ, error TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
@@ -300,7 +303,7 @@ module.exports = function montarCaja(app, pool, h) {
     const its = (await db.query('SELECT * FROM caja_items WHERE cuenta_id=$1 AND anulado_at IS NULL ORDER BY id', [c.id])).rows;
     const tot = totales(c, its, await servicioDeCuenta(db, c));
     await imprimir(db, c.local, 'barra', c.id, {
-      tipo, mesa: mesa.nombre, comanda: c.numero, usuario, cubiertos: c.cubiertos,
+      tipo, mesa: mesa.nombre, comanda: c.numero, usuario, mozo: c.mozo, cubiertos: c.cubiertos,
       lineas: its.map((i) => ({ cantidad: i.cantidad, nombre: i.nombre, importe: num(i.precio) * i.cantidad })),
       descuentos: { vinos: num(c.desc_vinos), resto: num(c.desc_resto), total: num(c.desc_total) }, ...tot, ...(extra || {}),
     });
@@ -365,7 +368,7 @@ module.exports = function montarCaja(app, pool, h) {
         r.rows[0].t ? (await pool.query("SELECT id, nombre, puesto FROM caja_personal WHERE activo AND (local=$1 OR local='Ambos') ORDER BY nombre", [local])).rows : []);
       res.json({
         usuario: req.caja, local, medios: MEDIOS, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
-        turnos: (cfg.turnos || {})[local] || [], socios: cfg.socios || [], personal, cambioSugerido: num(cfg.cambio_sugerido), servicioUnit: srvUnit,
+        turnos: (cfg.turnos || {})[local] || [], socios: cfg.socios || [], personal, mozos: cfg.mozos || [], cambioSugerido: num(cfg.cambio_sugerido), servicioUnit: srvUnit,
         turno: turno && { id: turno.id, numero: turno.numero, franja: turno.franja, abierto_por: turno.abierto_por, abierto_at: turno.abierto_at, cambio_inicial: num(turno.cambio_inicial) },
         ultimoCierre: ultimo.rows[0] ? { numero: ultimo.rows[0].numero, franja: ultimo.rows[0].franja, por: ultimo.rows[0].cerrado_por, cambio: num(ultimo.rows[0].cambio_deja) } : null,
         mesas: mesas.rows.map((m) => ({ ...m, x: num(m.x), y: num(m.y), w: num(m.w), h: num(m.h) })),
@@ -374,7 +377,7 @@ module.exports = function montarCaja(app, pool, h) {
           const pgs = pagos.rows.filter((p) => p.cuenta_id === c.id);
           return {
             id: c.id, mesa_id: c.mesa_id, numero: c.numero, precuenta: c.precuenta, cubiertos: c.cubiertos,
-            desc_vinos: num(c.desc_vinos), desc_resto: num(c.desc_resto), desc_total: num(c.desc_total),
+            desc_vinos: num(c.desc_vinos), desc_resto: num(c.desc_resto), desc_total: num(c.desc_total), mozo: c.mozo || null,
             items: its.filter((i) => !i.anulado_at).map((i) => ({ id: i.id, tipo: i.tipo, ref_id: i.ref_id, nombre: i.nombre, precio: num(i.precio), destino: i.destino, cantidad: i.cantidad, nota: i.nota, enviado: !!i.enviado_at })),
             pagos: pgs.map((p) => ({ medio: p.medio, monto: num(p.monto) })),
             pagado: pgs.reduce((a, p) => a + num(p.monto), 0),
@@ -589,7 +592,7 @@ module.exports = function montarCaja(app, pool, h) {
       }
       for (const destino of ['barra', 'cocina']) {
         const lineas = its.filter((i) => i.destino === destino).map((i) => ({ cantidad: i.cantidad, nombre: i.nombre, nota: i.nota }));
-        if (lineas.length) await imprimir(client, local, destino, c.id, { tipo: 'comanda', mesa: mesa.nombre, comanda: c.numero, mozo: usuario, lineas });
+        if (lineas.length) await imprimir(client, local, destino, c.id, { tipo: 'comanda', mesa: mesa.nombre, comanda: c.numero, mozo: c.mozo || usuario, lineas });
       }
       await client.query('COMMIT');
       const n = (d) => its.filter((i) => i.destino === d).reduce((a, i) => a + i.cantidad, 0);
@@ -603,7 +606,8 @@ module.exports = function montarCaja(app, pool, h) {
     try {
       const c = await cuentaDeLocal(pool, req.params.id, local);
       const b = req.body || {};
-      if (req.caja.rol === 'mozo' && ['desc_vinos', 'desc_resto', 'desc_total', 'precuenta'].some((k) => k in b)) throw fallo(403, 'Esto lo hace el encargado desde la caja principal');
+      if (req.caja.rol === 'mozo' && ['desc_vinos', 'desc_resto', 'desc_total', 'precuenta', 'mozo'].some((k) => k in b)) throw fallo(403, 'Esto lo hace el encargado desde la caja principal');
+      if ('mozo' in b) await pool.query('UPDATE caja_cuentas SET mozo=$1 WHERE id=$2', [String(b.mozo || '').trim().slice(0, 40) || null, c.id]);
       const desc = (v) => Math.min(100, Math.max(0, num(v)));
       const upd = (await pool.query('UPDATE caja_cuentas SET cubiertos=$1, desc_vinos=$2, desc_resto=$3, desc_total=$4, precuenta=$5 WHERE id=$6 RETURNING *', [
         'cubiertos' in b ? Math.max(0, Math.round(num(b.cubiertos))) : c.cubiertos,
@@ -633,7 +637,7 @@ module.exports = function montarCaja(app, pool, h) {
         const pag2 = (await client.query('SELECT COUNT(*)::int AS n FROM caja_pagos WHERE cuenta_id=$1', [otra.id])).rows[0].n;
         if (pag2) throw fallo(409, 'La mesa de destino ya tiene pagos parciales');
         await client.query('UPDATE caja_items SET cuenta_id=$1 WHERE cuenta_id=$2', [otra.id, c.id]);
-        await client.query('UPDATE caja_cuentas SET cubiertos=cubiertos+$1, precuenta=false WHERE id=$2', [c.cubiertos, otra.id]);
+        await client.query('UPDATE caja_cuentas SET cubiertos=cubiertos+$1, precuenta=false, mozo=COALESCE(mozo, $3) WHERE id=$2', [c.cubiertos, otra.id, c.mozo]);
         await client.query("UPDATE caja_cuentas SET estado='unida', cerrada_at=now() WHERE id=$1", [c.id]);
       } else {
         await client.query('UPDATE caja_cuentas SET mesa_id=$1 WHERE id=$2', [destino.id, c.id]);
@@ -880,7 +884,7 @@ module.exports = function montarCaja(app, pool, h) {
     } catch (err) { err500(res, err, 'Error al cargar la configuración'); }
   });
   app.put('/api/caja/admin/config', requireCajaAdmin, async (req, res) => {
-    const permitidas = ['comision_tarjeta', 'servicio_mesa', 'cambio_sugerido', 'emails_cierre', 'envio_auto', 'socios', 'turnos', 'traslados_desde'];
+    const permitidas = ['comision_tarjeta', 'servicio_mesa', 'mozos', 'cambio_sugerido', 'emails_cierre', 'envio_auto', 'socios', 'turnos', 'traslados_desde'];
     try {
       for (const [k, v] of Object.entries(req.body || {})) {
         if (!permitidas.includes(k)) continue;
