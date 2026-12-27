@@ -802,7 +802,7 @@ module.exports = function montarCaja(app, pool, h) {
       const r = await pool.query(`SELECT t.id, t.local, t.numero, t.franja, t.abierto_at, t.cerrado_at, t.cerrado_por,
           r.asunto, r.enviado_at, r.error, r.destinatarios
         FROM caja_turnos t LEFT JOIN caja_reportes r ON r.turno_id=t.id WHERE t.estado='cerrado' ORDER BY t.cerrado_at DESC LIMIT 60`);
-      res.json({ reportes: r.rows, mailConfigurado: !!(process.env.SMTP_USER && process.env.SMTP_PASS) });
+      res.json({ reportes: r.rows, mailConfigurado: require('./caja-reporte').mailConfigurado() });
     } catch (err) { err500(res, err, 'Error al cargar los reportes'); }
   });
   // se vuelve a armar con los datos actuales y se muestra como página

@@ -446,7 +446,7 @@ function vConfig() {
     if (!R) { cargarReportes(); body = '<section class="card"><p class="note">Cargando…</p></section>'; }
     else body = `<section class="card"><h2 class="h2">Reportes de cierre</h2>
       <p class="note">Al cerrar cada turno se arma el reporte y se manda a los mails de <b>Caja, turnos y mails</b>${(A.config.emails_cierre || []).length ? ` (${esc(A.config.emails_cierre.join(', '))})` : ' (todavía no hay mails cargados)'}. El cajero no lo ve. "Ver" lo arma de nuevo con los datos actuales.</p>
-      ${R.mailConfigurado ? '' : '<div class="alert amb">Falta configurar el envío de mails en Railway (SMTP_USER y SMTP_PASS). Mientras tanto los reportes se pueden ver acá.</div>'}
+      ${R.mailConfigurado ? '' : '<div class="alert amb">Falta configurar el envío de mails en Railway (BREVO_API_KEY o RESEND_API_KEY). Mientras tanto los reportes se pueden ver acá.</div>'}
       <div style="overflow-x:auto"><table class="t" style="min-width:640px"><thead><tr><th>Cierre</th><th>Local</th><th>Turno</th><th>Cerró</th><th>Mail</th><th></th></tr></thead><tbody>
       ${R.reportes.map((r) => `<tr><td>${new Date(r.cerrado_at).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${esc(r.local)}</td><td>#${r.numero} · ${esc(r.franja)}</td><td>${esc(r.cerrado_por || '')}</td>
         <td style="font-size:12px">${r.enviado_at ? `<span style="color:var(--ok);font-weight:600">Enviado</span>` : r.error ? `<span style="color:var(--bad)" title="${esc(r.error)}">No se envió</span>` : '<span class="mut">—</span>'}</td>

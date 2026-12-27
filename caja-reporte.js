@@ -208,14 +208,38 @@ async function armarReporte(pool, turnoId, h) {
   return { asunto, html, datos };
 }
 
+// Railway (plan Hobby) bloquea el SMTP: se usa un servicio de mail por HTTPS.
+//   BREVO_API_KEY  → Brevo (remitente: un mail verificado en Brevo, MAIL_FROM)
+//   RESEND_API_KEY → Resend (remitente: MAIL_FROM de un dominio verificado, o onboarding@resend.dev para probar)
+//   SMTP_USER + SMTP_PASS → SMTP (solo funciona en el plan Pro de Railway)
+const mailConfigurado = () => !!(process.env.BREVO_API_KEY || process.env.RESEND_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS));
+async function postJson(url, headers, body) {
+  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal: ctl.signal });
+    const txt = await r.text();
+    if (!r.ok) throw new Error(`el servicio de mail respondió ${r.status}: ${txt.slice(0, 200)}`);
+  } catch (e) { throw new Error(e.name === 'AbortError' ? 'el servicio de mail no respondió' : e.message); } finally { clearTimeout(tm); }
+}
 async function enviarMail({ para, asunto, html }) {
-  const user = process.env.SMTP_USER, pass = process.env.SMTP_PASS;
-  if (!user || !pass) throw new Error('Falta configurar SMTP_USER y SMTP_PASS en Railway');
   if (!para || !para.length) throw new Error('No hay mails cargados para el reporte de cierre');
+  const from = process.env.MAIL_FROM || process.env.SMTP_USER || '';
+  if (process.env.BREVO_API_KEY) {
+    if (!from) throw new Error('Falta MAIL_FROM: el mail remitente verificado en Brevo');
+    return postJson('https://api.brevo.com/v3/smtp/email', { 'api-key': process.env.BREVO_API_KEY },
+      { sender: { name: 'Vinito Caja', email: from }, to: para.map((email) => ({ email })), subject: asunto, htmlContent: html });
+  }
+  if (process.env.RESEND_API_KEY) {
+    return postJson('https://api.resend.com/emails', { Authorization: 'Bearer ' + process.env.RESEND_API_KEY },
+      { from: `Vinito Caja <${process.env.MAIL_FROM || 'onboarding@resend.dev'}>`, to: para, subject: asunto, html });
+  }
+  const user = process.env.SMTP_USER, pass = process.env.SMTP_PASS;
+  if (!user || !pass) throw new Error('Falta configurar el envío de mails (BREVO_API_KEY o RESEND_API_KEY en Railway)');
   const nodemailer = require('nodemailer');
   const port = Number(process.env.SMTP_PORT || 465);
-  const tr = nodemailer.createTransport({ host: process.env.SMTP_HOST || 'smtp.gmail.com', port, secure: port === 465, auth: { user, pass } });
+  const tr = nodemailer.createTransport({ host: process.env.SMTP_HOST || 'smtp.gmail.com', port, secure: port === 465, auth: { user, pass },
+    connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000 });
   await tr.sendMail({ from: `"Vinito Caja" <${user}>`, to: para.join(', '), subject: asunto, html });
 }
 
-module.exports = { armarReporte, enviarMail };
+module.exports = { armarReporte, enviarMail, mailConfigurado };
