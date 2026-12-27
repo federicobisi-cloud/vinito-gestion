@@ -29,6 +29,8 @@ const ENCARGADO_PASSWORD = process.env.ENCARGADO_PASSWORD || null;
 app.use(express.json());
 app.use(
   session({
+    // sesiones guardadas en la base: no se cierran cuando Railway reinicia el servidor
+    store: new (require('connect-pg-simple')(session))({ pool, tableName: 'sesiones', createTableIfMissing: true }),
     secret: process.env.SESSION_SECRET || 'cambiar-este-secreto-en-produccion',
     resave: false,
     saveUninitialized: false,
