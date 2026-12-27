@@ -455,8 +455,8 @@ module.exports = function montarCaja(app, pool, h) {
       if (tipo === 'producto') {
         const p = (await client.query('SELECT * FROM caja_productos WHERE id=$1 AND activo AND (local IS NULL OR local=$2)', [ref_id, local])).rows[0];
         if (!p) throw fallo(404, 'Producto no disponible');
-        // la descripción larga de la carta no va a la comanda; solo aclaraciones cortas ("Para 2", "30 ml")
-        item = { nombre: p.nombre + (p.detalle && p.detalle.length <= 20 ? ' · ' + p.detalle : ''), categoria: p.categoria, precio: p.precio, costo: p.costo, destino: p.destino };
+        // en la caja va solo el nombre del producto (la descripción de la carta no hace falta)
+        item = { nombre: p.nombre, categoria: p.categoria, precio: p.precio, costo: p.costo, destino: p.destino };
       } else if (tipo === 'vino_botella' || tipo === 'vino_copa') {
         const ct = await carta(client, local);
         const v = ct.vinos.find((x) => x.id === Number(ref_id));

@@ -216,7 +216,7 @@ function itemsCarta() {
     out.push({ cat: 'Botellas', tipo: 'vino_botella', id: v.id, nombre: nom, det: (v.tipo || '') + (v.bodega ? ' · ' + v.bodega : ''), precio: esCopa(U.sel) ? 0 : v.precio_botella, destino: 'barra',
       ok: v.botella_ok, stock: v.botella_ok ? 'Quedan ' + v.stock : 'Agotado', low: !v.botella_ok || v.stock <= 2 });
   });
-  if (!esCopa(U.sel)) S.carta.productos.forEach((p) => out.push({ cat: p.categoria, tipo: 'producto', id: p.id, nombre: p.nombre, det: p.detalle || '', precio: p.precio, destino: p.destino, ok: true }));
+  if (!esCopa(U.sel)) S.carta.productos.forEach((p) => out.push({ cat: p.categoria, tipo: 'producto', id: p.id, nombre: p.nombre, det: '', precio: p.precio, destino: p.destino, ok: true }));
   return out;
 }
 function vCarta() {
@@ -448,7 +448,7 @@ function vConfig() {
         <label class="lbl">Estado<select class="fld" id="pA"><option value="1">Activo</option><option value="0" ${e.activo === false ? 'selected' : ''}>Pausado</option></select></label>
         <div style="display:flex;gap:8px;align-items:flex-end"><button class="btn" onclick="guardarProd()">Guardar</button><button class="btn2" onclick="U.edProd=null;render()">Cancelar</button></div></div>` : ''}
       <div style="overflow-x:auto"><table class="t" style="min-width:640px"><thead><tr><th>Producto</th><th>Categoría</th><th>Se imprime en</th><th>Local</th><th class="r">Precio</th><th class="r">Costo</th><th class="r">Margen</th><th></th></tr></thead><tbody>
-      ${A.productos.map((p, i) => `<tr style="opacity:${p.activo ? 1 : .5}"><td><b>${esc(p.nombre)}</b><br><span class="mut" style="font-size:12px">${esc(p.detalle || '')}</span></td><td>${esc(p.categoria)}</td><td>${SECT[p.destino]}</td><td>${esc(p.local || 'Los dos')}</td><td class="r">${money(p.precio)}</td><td class="r">${money(p.costo)}</td><td class="r">${p.precio && p.costo ? Math.round((p.precio - p.costo) / p.precio * 100) + '%' : '<span class="mut">sin costo</span>'}</td><td><button class="btn2" onclick="U.edProd=U.admin.productos[${i}];render()">Editar</button></td></tr>`).join('')}
+      ${A.productos.map((p, i) => `<tr style="opacity:${p.activo ? 1 : .5}"><td><b>${esc(p.nombre)}</b></td><td>${esc(p.categoria)}</td><td>${SECT[p.destino]}</td><td>${esc(p.local || 'Los dos')}</td><td class="r">${money(p.precio)}</td><td class="r">${money(p.costo)}</td><td class="r">${p.precio && p.costo ? Math.round((p.precio - p.costo) / p.precio * 100) + '%' : '<span class="mut">sin costo</span>'}</td><td><button class="btn2" onclick="U.edProd=U.admin.productos[${i}];render()">Editar</button></td></tr>`).join('')}
       </tbody></table></div>
       <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;border-top:1px solid var(--line);padding-top:12px"><b style="width:100%">Aumento de precios</b>
         <label class="lbl">Categoría<select class="fld" id="auC"><option value="">Todas</option>${[...new Set(A.productos.map((p) => p.categoria))].map((c) => `<option>${esc(c)}</option>`).join('')}</select></label>
