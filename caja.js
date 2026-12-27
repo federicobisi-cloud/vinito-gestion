@@ -71,6 +71,11 @@ const MESAS_WHEELWRIGHT = (() => {
   return out;
 })();
 
+// Mesa especial de cada local: ahí se cargan las botellas que se abren para vender por copa (sin cargo, descuentan stock)
+const MESAS_COPA = [['W-COPA', 'Wheelwright'], ['P-COPA', 'Pichincha']].map(([id, local]) =>
+  ({ id, local, sector: 'Vino por copa', corto: 'VINO POR COPA', nombre: 'Vino por copa', x: 20, y: 20, w: 60, h: 60, lugares: 0, redonda: false }));
+const esMesaCopa = (id) => /-COPA$/.test(String(id || ''));
+
 // Productos que no son vino (los vinos vienen de la tabla vinos). Precios y costos de ejemplo: se editan en Configuración.
 const PRODUCTOS_INICIALES = [
   ['Tapas', 'Tabla de quesos', 'Para 2', 18000, 6200, 'cocina'], ['Tapas', 'Tabla mixta', 'Fiambres y quesos', 24000, 9100, 'cocina'],
@@ -173,6 +178,13 @@ module.exports = function montarCaja(app, pool, h) {
           [t.id, t.local, t.sector, t.corto, t.nombre, t.x, t.y, t.w, t.h, t.lugares, t.redonda]);
       }
     }
+    for (const t of MESAS_COPA) {
+      await pool.query('INSERT INTO caja_mesas (id, local, sector, corto, nombre, x, y, w, h, lugares, redonda) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING',
+        [t.id, t.local, t.sector, t.corto, t.nombre, t.x, t.y, t.w, t.h, t.lugares, t.redonda]);
+    }
+    // la copa se cobra como producto único (precio editable en Configuración); el costo va al abrir la botella
+    await pool.query(`INSERT INTO caja_productos (categoria, nombre, detalle, precio, costo, destino, orden)
+      SELECT 'Vinos por copa', 'Copa de vino', '', 6000, 0, 'barra', -1 WHERE NOT EXISTS (SELECT 1 FROM caja_productos WHERE nombre='Copa de vino')`);
     const np = await pool.query('SELECT COUNT(*)::int AS n FROM caja_productos');
     if (!np.rows[0].n) {
       let o = 0;
@@ -245,7 +257,7 @@ module.exports = function montarCaja(app, pool, h) {
     for (const it of items) {
       if (it.anulado_at) continue;
       const v = num(it.precio) * num(it.cantidad);
-      if (it.tipo === 'vino_botella' || it.tipo === 'vino_copa') vinos += v; else resto += v;
+      if (it.tipo === 'vino_botella' || it.tipo === 'vino_copa' || it.categoria === 'Vinos por copa') vinos += v; else resto += v;
     }
     const dv = Math.round(vinos * num(cuenta.desc_vinos) / 100), dr = Math.round(resto * num(cuenta.desc_resto) / 100);
     return { vinos, resto, desc_vinos_monto: dv, desc_resto_monto: dr, total: vinos + resto - dv - dr };
@@ -393,6 +405,9 @@ module.exports = function montarCaja(app, pool, h) {
       await client.query('BEGIN');
       await exigeTurno(client, local);
       const c = await cuentaDeLocal(client, req.params.id, local, true);
+      const copa = esMesaCopa(c.mesa_id);
+      if (copa && tipo !== 'vino_botella') throw fallo(400, 'En Vino por copa solo se cargan botellas de vino');
+      if (tipo === 'vino_copa') throw fallo(400, 'La copa se carga como "Copa de vino"');
       let item;
       if (tipo === 'producto') {
         const p = (await client.query('SELECT * FROM caja_productos WHERE id=$1 AND activo AND (local IS NULL OR local=$2)', [ref_id, local])).rows[0];
@@ -412,6 +427,7 @@ module.exports = function montarCaja(app, pool, h) {
         item = { nombre: conCepa + (tipo === 'vino_copa' ? ' · Copa' : ' · Botella'), categoria: tipo === 'vino_copa' ? 'Vinos por copa' : 'Botellas',
           precio: tipo === 'vino_copa' ? v.precio_copa : v.precio_botella, costo: tipo === 'vino_copa' ? v.costo / (v.copas_por_botella || 5) : v.costo, destino: 'barra' };
       } else throw fallo(400, 'Tipo de ítem inválido');
+      if (copa) { item.precio = 0; item.nombre = item.nombre.replace(/ · Botella$/, ' · Botella para copas'); }
       const notaT = String(nota || '').trim() || null;
       // si ya hay una línea igual sin enviar y sin nota, se suma
       const igual = notaT ? null : (await client.query(
@@ -474,8 +490,10 @@ module.exports = function montarCaja(app, pool, h) {
       for (const it of its) {
         if (it.tipo === 'vino_botella') {
           const v = (await client.query('SELECT costo, precio_botella FROM vinos WHERE id=$1', [it.ref_id])).rows[0] || {};
+          const copa = esMesaCopa(c.mesa_id);
           await client.query(`INSERT INTO vino_movimientos (vino_id, local, tipo, cantidad, costo_unit, precio_unit, fecha, nota, usuario)
-            VALUES ($1,$2,'venta',$3,$4,$5,$6,$7,$8)`, [it.ref_id, local, -it.cantidad, num(v.costo), num(it.precio), fecha, nota, 'caja: ' + usuario]);
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [it.ref_id, local, copa ? 'copa' : 'venta', -it.cantidad, num(v.costo), copa ? 0 : num(it.precio), fecha,
+            (copa ? 'Abierta para copas · ' : '') + nota, 'caja: ' + usuario]);
         } else if (it.tipo === 'vino_copa') {
           // cada copa sale de la botella abierta; si no queda, se abre otra y se descuenta del stock
           const v = (await client.query('SELECT costo, precio_copa, copas_por_botella FROM vinos WHERE id=$1', [it.ref_id])).rows[0] || {};
@@ -490,6 +508,11 @@ module.exports = function montarCaja(app, pool, h) {
         }
       }
       await client.query('UPDATE caja_items SET enviado_at=now() WHERE id = ANY($1::int[])', [its.map((i) => i.id)]);
+      // Vino por copa no se cobra: la carga queda cerrada en el turno (no frena el cierre)
+      if (esMesaCopa(c.mesa_id)) {
+        const t = await turnoAbierto(client, local);
+        await client.query("UPDATE caja_cuentas SET estado='copa', cerrada_at=now(), cerrada_turno_id=$1, cerrada_por=$2 WHERE id=$3", [t.id, usuario, c.id]);
+      }
       for (const destino of ['barra', 'cocina']) {
         const lineas = its.filter((i) => i.destino === destino).map((i) => ({ cantidad: i.cantidad, nombre: i.nombre, nota: i.nota }));
         if (lineas.length) await client.query('INSERT INTO caja_comandas (local, destino, cuenta_id, contenido) VALUES ($1,$2,$3,$4)',
@@ -528,6 +551,7 @@ module.exports = function montarCaja(app, pool, h) {
       if (pag) throw fallo(409, 'No se puede mover una mesa que ya tiene pagos parciales');
       const destino = (await client.query('SELECT id, nombre FROM caja_mesas WHERE id=$1 AND local=$2', [req.body.mesa_id, local])).rows[0];
       if (!destino || destino.id === c.mesa_id) throw fallo(400, 'Elegí otra mesa');
+      if (esMesaCopa(c.mesa_id) || esMesaCopa(destino.id)) throw fallo(400, 'Vino por copa no se mueve ni se une con otras mesas');
       const otra = (await client.query("SELECT * FROM caja_cuentas WHERE mesa_id=$1 AND estado='abierta' FOR UPDATE", [destino.id])).rows[0];
       if (otra) {
         const pag2 = (await client.query('SELECT COUNT(*)::int AS n FROM caja_pagos WHERE cuenta_id=$1', [otra.id])).rows[0].n;
@@ -553,6 +577,7 @@ module.exports = function montarCaja(app, pool, h) {
       await client.query('BEGIN');
       const t = await exigeTurno(client, local);
       const c = await cuentaDeLocal(client, req.params.id, local, true);
+      if (esMesaCopa(c.mesa_id)) throw fallo(400, 'Vino por copa no se cobra: enviá la comanda y queda registrado');
       const its = (await client.query('SELECT * FROM caja_items WHERE cuenta_id=$1', [c.id])).rows;
       if (its.some((i) => !i.enviado_at && !i.anulado_at)) throw fallo(409, 'Hay productos sin enviar a barra o cocina');
       const cubiertos = Math.round(num(b.cubiertos));
@@ -584,6 +609,7 @@ module.exports = function montarCaja(app, pool, h) {
       await client.query('BEGIN');
       const t = await exigeTurno(client, local);
       const c = await cuentaDeLocal(client, req.params.id, local, true);
+      if (esMesaCopa(c.mesa_id)) throw fallo(400, 'Vino por copa no se cobra: enviá la comanda y queda registrado');
       const its = (await client.query('SELECT * FROM caja_items WHERE cuenta_id=$1 AND anulado_at IS NULL', [c.id])).rows;
       if (its.some((i) => !i.enviado_at)) throw fallo(409, 'Hay productos sin enviar a barra o cocina');
       const pag = (await client.query('SELECT COUNT(*)::int AS n FROM caja_pagos WHERE cuenta_id=$1', [c.id])).rows[0].n;

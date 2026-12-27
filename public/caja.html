@@ -80,7 +80,8 @@ async function cargar() {
   if (S && (!U.sel || !S.mesas.some((m) => m.id === U.sel))) U.sel = (S.mesas.find((m) => m.sector === U.sector) || S.mesas[0] || {}).id;
   render();
 }
-const ORDEN_SECT = ['Salón azul', 'Salón rojo', 'Salón', 'Barra', 'Vereda', 'Planta alta'];
+const ORDEN_SECT = ['Salón azul', 'Salón rojo', 'Salón', 'Barra', 'Vereda', 'Planta alta', 'Vino por copa'];
+const esCopa = (id) => /-COPA$/.test(String(id || ''));
 const ordenSectores = () => [...new Set(S.mesas.map((m) => m.sector))].sort((a, b) => (ORDEN_SECT.indexOf(a) + 1 || 99) - (ORDEN_SECT.indexOf(b) + 1 || 99));
 const cuentaDe = (mesaId) => S.cuentas.find((c) => c.mesa_id === mesaId);
 const mesaDe = (id) => S.mesas.find((m) => m.id === id) || { nombre: id };
@@ -131,17 +132,17 @@ async function salir() { await api('/logout', { body: {} }).catch(() => {}); S =
 function vSalon() {
   const sectores = ordenSectores();
   const mesas = S.mesas.filter((m) => m.sector === U.sector);
-  const aspect = { 'Salón azul': .94, 'Salón rojo': 1.14, Barra: 2.6, Vereda: 1.8, 'Planta alta': 1.6 }[U.sector] || 1.4;
+  const aspect = { 'Salón azul': .94, 'Salón rojo': 1.14, Barra: 2.6, Vereda: 1.8, 'Planta alta': 1.6, 'Vino por copa': 3 }[U.sector] || 1.4;
   const planMesas = mesas.map((m) => {
     const c = cuentaDe(m.id);
     const cls = c ? (c.precuenta ? 'pre' : 'oc') : '';
-    const mini = !c ? m.lugares + 'p' : c.pagos.length ? 'pagando' : '$' + Math.round(c.total / 1000) + 'k';
+    const mini = esCopa(m.id) ? (c ? c.items.reduce((a, i) => a + i.cantidad, 0) + ' bot.' : 'botellas para copas') : !c ? m.lugares + 'p' : c.pagos.length ? 'pagando' : '$' + Math.round(c.total / 1000) + 'k';
     return `<button class="mesa ${cls} ${U.sel === m.id ? 'sel' : ''}" aria-label="${esc(m.nombre)}" style="left:${m.x}%;top:${m.y}%;width:${m.w}%;height:${m.h}%;border-radius:${m.redonda ? '999px' : '6px'}" onclick="U.sel='${m.id}';U.mover=false;render()"><b style="font-size:${m.corto.length > 3 ? 11 : 14}px">${esc(m.corto)}</b><small>${mini}</small></button>`;
   }).join('');
   return `<div class="wrap">
   <section class="card" style="flex:1 1 360px;max-width:520px;min-width:300px">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2">Mesas · ${esc(S.local)}</h2><span class="mut" style="font-size:12px">${mesas.length} mesas · ${mesas.reduce((a, m) => a + m.lugares, 0)} lugares</span></div>
-    <div class="seg">${sectores.map((s) => `<button class="${U.sector === s ? 'on' : ''}" onclick="U.sector='${esc(s)}';render()">${esc(s)}</button>`).join('')}</div>
+    <div class="seg">${sectores.map((s) => `<button class="${U.sector === s ? 'on' : ''}" onclick="elegirSector('${esc(s)}')">${esc(s)}</button>`).join('')}</div>
     <div class="plan" style="aspect-ratio:${aspect}">${planMesas}</div>
     <div style="display:flex;gap:12px;font-size:12px" class="mut"><span>□ Libre</span><span style="color:var(--wine)">■ Ocupada</span><span style="color:var(--amb)">■ Precuenta</span></div>
   </section>
@@ -149,16 +150,15 @@ function vSalon() {
   ${vComanda()}
   </div>`;
 }
+function elegirSector(s) { U.sector = s; if (mesaDe(U.sel).sector !== s) U.sel = (S.mesas.find((m) => m.sector === s) || {}).id; U.mover = false; render(); }
 function itemsCarta() {
   const out = [];
   S.carta.vinos.forEach((v) => {
     const nom = v.nombre + (v.varietal && !v.nombre.toLowerCase().includes(String(v.varietal).toLowerCase()) ? ' ' + v.varietal : '');
-    if (v.precio_copa > 0) out.push({ cat: 'Vinos por copa', tipo: 'vino_copa', id: v.id, nombre: nom, det: 'Copa · ' + (v.tipo || ''), precio: v.precio_copa, destino: 'barra', ok: v.copa_ok,
-      stock: v.copa_ok ? (v.copas_abiertas ? v.copas_abiertas + ' copas abiertas · ' : '') + v.stock + ' bot.' : 'Agotado', low: !v.copa_ok });
-    out.push({ cat: 'Botellas', tipo: 'vino_botella', id: v.id, nombre: nom, det: (v.tipo || '') + (v.bodega ? ' · ' + v.bodega : ''), precio: v.precio_botella, destino: 'barra',
+    out.push({ cat: 'Botellas', tipo: 'vino_botella', id: v.id, nombre: nom, det: (v.tipo || '') + (v.bodega ? ' · ' + v.bodega : ''), precio: esCopa(U.sel) ? 0 : v.precio_botella, destino: 'barra',
       ok: v.botella_ok, stock: v.botella_ok ? 'Quedan ' + v.stock : 'Agotado', low: !v.botella_ok || v.stock <= 2 });
   });
-  S.carta.productos.forEach((p) => out.push({ cat: p.categoria, tipo: 'producto', id: p.id, nombre: p.nombre, det: p.detalle || '', precio: p.precio, destino: p.destino, ok: true }));
+  if (!esCopa(U.sel)) S.carta.productos.forEach((p) => out.push({ cat: p.categoria, tipo: 'producto', id: p.id, nombre: p.nombre, det: p.detalle || '', precio: p.precio, destino: p.destino, ok: true }));
   return out;
 }
 function vCarta() {
@@ -188,6 +188,7 @@ async function agregar(tipo, id) {
 }
 function vComanda() {
   const m = mesaDe(U.sel), c = cuentaDe(U.sel);
+  if (esCopa(U.sel)) return vComandaCopa(m, c);
   const pend = c ? c.items.filter((i) => !i.enviado).reduce((a, i) => a + i.cantidad, 0) : 0;
   const otras = S.mesas.filter((x) => x.id !== U.sel);
   const lineas = c ? c.items.map((it, i) => `<div class="line">
@@ -231,6 +232,20 @@ function vComanda() {
   </aside>`;
 }
 const cuentaSel = () => cuentaDe(U.sel);
+function vComandaCopa(m, c) {
+  const pend = c ? c.items.filter((i) => !i.enviado).reduce((a, i) => a + i.cantidad, 0) : 0;
+  return `<aside class="card" style="flex:1 1 320px;max-width:420px;min-width:300px">
+    <h2 class="h2" style="font-size:20px">Vino por copa</h2>
+    <p class="note" style="background:var(--bg);padding:10px;border-radius:10px">Cargá acá las botellas que se abren para vender por copa. No se cobran: se descuentan del stock y quedan registradas en el turno. Las copas se cobran en cada mesa como <b>Copa de vino</b>.</p>
+    ${c && c.items.length ? `<div style="display:flex;flex-direction:column;gap:8px">${c.items.map((it) => `<div class="line"><div style="display:flex;align-items:center;gap:10px">
+      <span style="display:flex;align-items:center;gap:4px"><button class="qty" aria-label="Restar uno" onclick="cant(${it.id},${it.cantidad - 1})">−</button><b style="min-width:18px;text-align:center">${it.cantidad}</b><button class="qty" aria-label="Sumar uno" onclick="cant(${it.id},${it.cantidad + 1})">+</button></span>
+      <span style="flex:1;font-weight:600;font-size:14px">${esc(it.nombre)}</span></div></div>`).join('')}</div>`
+      : `<div style="padding:30px 10px;text-align:center;border:1.5px dashed #DDD5CC;border-radius:12px" class="mut">Tocá un vino para abrir una botella.</div>`}
+    <button class="btn w big" ${pend ? '' : 'disabled'} onclick="enviarCopa()">Abrir ${pend || ''} ${pend === 1 ? 'botella' : 'botellas'} para copas</button>
+  </aside>`;
+}
+const enviarCopa = () => act(() => api('/cuentas/' + cuentaSel().id + '/enviar', { body: {} }), (r) => (r.barra === 1 ? '1 botella abierta' : r.barra + ' botellas abiertas') + ' para copas. Se descontaron del stock.');
+
 const cant = (id, n) => act(() => api('/items/' + id, { method: 'PATCH', body: { cantidad: n } }));
 const guardarNota = (id) => { const v = $('#notaIn').value; U.notaIdx = null; act(() => api('/items/' + id, { method: 'PATCH', body: { nota: v } })); };
 const anular = (id) => { const mo = $('#motivoIn').value; U.anularIdx = null; act(() => api('/items/' + id + '/anular', { body: { motivo: mo } }), 'Ítem anulado. Queda registrado para los socios.'); };
