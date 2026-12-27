@@ -376,7 +376,9 @@ function vConfig() {
   if (U.adminTab === 'productos') {
     const e = U.edProd;
     body = `<section class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2 class="h2">Productos de cocina y barra</h2><button class="btn" onclick="U.edProd={categoria:'Tapas',destino:'cocina',activo:true};render()">Nuevo producto</button></div>
-      <p class="note">Los vinos no se cargan acá: salen de las planillas de costos de cada local.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--bg);border-radius:12px;padding:12px">
+        <p class="note" style="flex:1 1 300px">Tragos (Sector 1), platos y mediodía (Sector 2) se leen solos de la planilla <b>VINOS VINITO WHEELWRIGHT costos</b> cada 15 minutos: los precios se cambian en la planilla. Los vinos salen de la hoja Vinos. Lo que se saca de la planilla queda pausado.</p>
+        <button class="btn" onclick="act(()=>api('/admin/carta/importar',{body:{local:'Wheelwright'}}),(r)=>'Carta leída: '+Object.entries(r.hojas).map(([h,v])=>h+' '+v).join(' · ')+(r.nuevos?' · '+r.nuevos+' nuevos':'')+(r.pausados?' · '+r.pausados+' pausados':'')).then(cargarAdmin)">Leer la planilla ahora</button></div>
       ${e ? `<div style="background:var(--bg);border-radius:12px;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px">
         <label class="lbl">Nombre<input class="fld" id="pN" value="${esc(e.nombre || '')}"></label><label class="lbl">Detalle<input class="fld" id="pD" value="${esc(e.detalle || '')}"></label>
         <label class="lbl">Categoría<input class="fld" id="pC" value="${esc(e.categoria || '')}" list="cats"></label><datalist id="cats">${[...new Set(A.productos.map((p) => p.categoria))].map((c) => `<option>${esc(c)}</option>`).join('')}</datalist>

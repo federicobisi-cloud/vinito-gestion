@@ -172,6 +172,7 @@ module.exports = function montarCaja(app, pool, h) {
         [k, JSON.stringify(k === 'traslados_desde' ? hoyAR() : v)]);
     }
     await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS desc_total NUMERIC DEFAULT 0');
+    await pool.query('ALTER TABLE caja_productos ADD COLUMN IF NOT EXISTS origen TEXT');
     const nm = await pool.query('SELECT COUNT(*)::int AS n FROM caja_mesas');
     if (!nm.rows[0].n) {
       for (const t of MESAS_WHEELWRIGHT) {
@@ -724,6 +725,61 @@ module.exports = function montarCaja(app, pool, h) {
     try { await pool.query('UPDATE caja_comandas SET impreso_at=now() WHERE id=$1', [req.params.id]); res.json({ ok: true }); } catch (err) { err500(res, err, 'Error'); }
   });
 
+  // ---------- carta desde la planilla de costos (hojas Tragos, Platos y Mediodia) ----------
+  // Tragos → Sector 1 (barra). Platos y Mediodia → Sector 2 (cocina). Los vinos ya vienen de la hoja Vinos.
+  const HOJAS_CARTA = [['Tragos', 'barra', 'tabla', ''], ['Platos', 'cocina', 'carta', ''], ['Mediodia', 'cocina', 'carta', 'Mediodía']];
+  async function importarCarta(local = 'Wheelwright') {
+    const { deTabla, deCarta } = require('./carta-planilla');
+    const pl = (await pool.query("SELECT url FROM vino_planillas WHERE local=$1 AND tipo='catalogo'", [local])).rows[0];
+    const id = pl && (String(pl.url || '').match(/\/d\/([a-zA-Z0-9-_]+)/) || [])[1];
+    if (!id) throw new Error('No está cargada la planilla de costos de ' + local);
+    const sheets = sheetsClient();
+    const meta = await sheets.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties.title' });
+    const titulos = meta.data.sheets.map((x) => x.properties.title);
+    const resumen = { local, hojas: {}, nuevos: 0, actualizados: 0, pausados: 0 };
+    for (const [hoja, destino, formato, prefijo] of HOJAS_CARTA) {
+      const titulo = titulos.find((t) => norm(t) === norm(hoja));
+      if (!titulo) { resumen.hojas[hoja] = 'no está la hoja'; continue; }
+      const r = await sheets.spreadsheets.values.get({ spreadsheetId: id, range: `'${titulo.replace(/'/g, "''")}'!A:AD` });
+      const filas = r.data.values || [];
+      const prods = formato === 'tabla' ? deTabla(filas, destino) : deCarta(filas, destino, prefijo);
+      if (!prods.length) { resumen.hojas[hoja] = 'sin productos (no se tocó nada)'; continue; }
+      const origen = 'planilla:' + hoja;
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const vistos = [];
+        for (const [i, p] of prods.entries()) {
+          const ex = (await client.query('SELECT id FROM caja_productos WHERE local=$1 AND origen=$2 AND categoria=$3 AND nombre=$4 LIMIT 1',
+            [local, origen, p.categoria, p.nombre])).rows[0];
+          if (ex) {
+            await client.query('UPDATE caja_productos SET detalle=$1, precio=$2, destino=$3, orden=$4, activo=true WHERE id=$5', [p.detalle, p.precio, destino, i, ex.id]);
+            vistos.push(ex.id); resumen.actualizados++;
+          } else {
+            const n = (await client.query('INSERT INTO caja_productos (local, categoria, nombre, detalle, precio, costo, destino, orden, origen) VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8) RETURNING id',
+              [local, p.categoria, p.nombre, p.detalle, p.precio, destino, i, origen])).rows[0];
+            vistos.push(n.id); resumen.nuevos++;
+          }
+        }
+        // lo que se sacó de la planilla queda pausado (no se borra: puede estar en mesas o reportes)
+        const pz = await client.query('UPDATE caja_productos SET activo=false WHERE local=$1 AND origen=$2 AND activo AND NOT (id = ANY($3::int[]))', [local, origen, vistos]);
+        resumen.pausados += pz.rowCount;
+        await client.query('COMMIT');
+        resumen.hojas[hoja] = prods.length + ' productos';
+      } catch (err) { await client.query('ROLLBACK'); throw err; } finally { client.release(); }
+    }
+    // los productos de ejemplo del arranque se pausan cuando entra la carta real
+    if (resumen.nuevos + resumen.actualizados > 0) {
+      const ej = await pool.query('UPDATE caja_productos SET activo=false WHERE origen IS NULL AND activo AND nombre = ANY($1::text[])', [PRODUCTOS_INICIALES.map((x) => x[1])]);
+      resumen.pausados += ej.rowCount;
+    }
+    return resumen;
+  }
+  app.post('/api/caja/admin/carta/importar', requireCajaAdmin, async (req, res) => {
+    try { res.json(await importarCarta(LOCALES.includes(req.body.local) ? req.body.local : 'Wheelwright')); }
+    catch (err) { err500(res, Object.assign(err, { status: err.status || 400 }), 'Error al leer la planilla'); }
+  });
+
   // ---------- administración ----------
   app.get('/api/caja/admin/config', requireCajaAdmin, async (req, res) => {
     try {
@@ -879,13 +935,17 @@ module.exports = function montarCaja(app, pool, h) {
   // cada 15 minutos (sin el cron de Railway, que reinicia el servidor)
   if (process.env.GOOGLE_CREDENTIALS) {
     setInterval(() => { sincronizarTraslados().catch((e) => console.error('Traslados:', e.message)); }, 15 * 60 * 1000).unref();
+    // la carta (tragos, platos, mediodía) se relee de la planilla al arrancar y cada 15 minutos
+    const cartaAuto = () => listo.then(() => importarCarta('Wheelwright')).catch((e) => console.error('Carta desde planilla:', e.message));
+    setTimeout(cartaAuto, 20 * 1000).unref();
+    setInterval(cartaAuto, 15 * 60 * 1000).unref();
   }
 
   // ---------- página ----------
   app.get(['/caja', '/caja/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'caja.html')));
 
   // para pruebas y para la etapa de reportes
-  return { totales, carta, efectivoEsperado, sincronizarTraslados, copiarAPlanillaPichincha, config, hashPass };
+  return { totales, carta, efectivoEsperado, sincronizarTraslados, importarCarta, copiarAPlanillaPichincha, config, hashPass };
 };
 module.exports.hashPass = hashPass;
 module.exports.checkPass = checkPass;
