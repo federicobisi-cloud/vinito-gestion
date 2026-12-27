@@ -45,6 +45,7 @@ function deCarta(filas, destino, prefijo) {
     for (let r = 0; r < filas.length; r++) {
       const t = cel(r, c);
       if (!t || /valor carta/i.test(t)) continue;
+      if (usadas.has(r + ':' + c)) continue; // ya leída como ingrediente o descripción de otro producto
       if (esTitulo(r, c)) { cat = capital(t); continue; }
       // precio escrito dentro del texto: "Opción crema / dulce de leche - $2.000"
       const enTexto = t.match(/^(.*?)\s*-\s*\$\s*([\d.]+)\s*$/);

@@ -60,18 +60,21 @@ const MESAS_WHEELWRIGHT = (() => {
   m('Planta alta', 'W-A0', 'Mesón', 'Mesón (planta alta)', 50, 30, 72, 24, 12);
   m('Planta alta', 'W-A1', 'A1', 'Alta 1', 27, 74, 22, 28, 4);
   m('Planta alta', 'W-A2', 'A2', 'Alta 2', 73, 74, 22, 28, 4);
-  // Pichincha: grilla provisoria hasta tener su plano
-  const grid = (sector, pre, nombre, n, cols) => {
-    const rows = Math.ceil(n / cols);
-    for (let i = 0; i < n; i++) {
-      const c = i % cols, r = Math.floor(i / cols), w = 70 / cols, h = 60 / rows;
-      out.push({ id: 'P-' + pre + (i + 1), local: 'Pichincha', sector, corto: (pre === 'S' ? '' : pre) + (i + 1), nombre: nombre + (i + 1),
-        x: +((c + 0.5) * 100 / cols - w / 2).toFixed(2), y: +((r + 0.5) * 100 / rows + 4 - h / 2).toFixed(2), w: +w.toFixed(2), h: +h.toFixed(2), lugares: 2, redonda: false });
-    }
-  };
-  grid('Salón', 'S', 'Mesa ', 9, 3);
-  grid('Barra', 'B', 'Barra ', 6, 6);
-  grid('Vereda', 'V', 'Vereda ', 6, 3);
+  return out;
+})();
+
+// Plano de Pichincha. Afuera: el mozo le pone a cada mesa el número que quiera (nombrable).
+const MESAS_PICHINCHA = (() => {
+  const out = [];
+  const m = (sector, id, corto, nombre, cx, cy, w, h, lugares, extra = {}) =>
+    out.push({ id, local: 'Pichincha', sector, corto, nombre, x: +(cx - w / 2).toFixed(2), y: +(cy - h / 2).toFixed(2), w, h, lugares, redonda: !!extra.redonda, nombrable: !!extra.nombrable });
+  m('Planta baja', 'P-100', '100', 'Mesa 100', 30, 26, 36, 20, 2);
+  m('Planta baja', 'P-101', '101', 'Mesa 101', 70, 26, 36, 20, 2);
+  m('Planta baja', 'P-103', '103', 'Mesa 103', 30, 70, 16, 22, 2);
+  m('Planta baja', 'P-104', '104', 'Mesa 104', 70, 70, 16, 22, 2);
+  [1, 2, 3, 4, 5].forEach((n) => m('Barra', 'P-B' + n, 'B' + n, 'Barra ' + n, 10 + (n - 1) * 20, 50, 11, 34, 1, { redonda: true }));
+  for (let i = 0; i < 12; i++) m('Afuera', 'P-AF' + (i + 1), 'A' + (i + 1), 'Afuera ' + (i + 1), 12.5 + (i % 4) * 25, 17 + Math.floor(i / 4) * 33, 15, 22, 2, { nombrable: true });
+  for (let i = 0; i < 16; i++) m('Planta alta', 'P-A' + (i + 1), String(i + 1), 'Mesa ' + (i + 1), 12.5 + (i % 4) * 25, 12.5 + Math.floor(i / 4) * 25, 15, 18, 2);
   return out;
 })();
 
@@ -180,12 +183,23 @@ module.exports = function montarCaja(app, pool, h) {
     await pool.query('ALTER TABLE caja_items ADD COLUMN IF NOT EXISTS anulado_mesa TEXT');
     await pool.query('ALTER TABLE caja_mesas ADD COLUMN IF NOT EXISTS extra BOOLEAN DEFAULT false');
     await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS mozo TEXT');
+    await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS alias TEXT');
+    await pool.query('ALTER TABLE caja_mesas ADD COLUMN IF NOT EXISTS nombrable BOOLEAN DEFAULT false');
+    // plano de Pichincha: se actualiza en cada arranque; las mesas viejas se dan de baja si no tienen cuenta abierta
+    for (const t of MESAS_PICHINCHA) {
+      await pool.query(`INSERT INTO caja_mesas (id, local, sector, corto, nombre, x, y, w, h, lugares, redonda, nombrable, activa) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true)
+        ON CONFLICT (id) DO UPDATE SET sector=EXCLUDED.sector, corto=EXCLUDED.corto, nombre=EXCLUDED.nombre, x=EXCLUDED.x, y=EXCLUDED.y, w=EXCLUDED.w, h=EXCLUDED.h,
+          lugares=EXCLUDED.lugares, redonda=EXCLUDED.redonda, nombrable=EXCLUDED.nombrable, activa=true`,
+        [t.id, t.local, t.sector, t.corto, t.nombre, t.x, t.y, t.w, t.h, t.lugares, t.redonda, t.nombrable]);
+    }
+    await pool.query(`UPDATE caja_mesas m SET activa=false WHERE m.local='Pichincha' AND m.activa AND NOT m.extra AND m.id <> 'P-COPA' AND NOT (m.id = ANY($1::text[]))
+      AND NOT EXISTS (SELECT 1 FROM caja_cuentas c WHERE c.mesa_id=m.id AND c.estado='abierta')`, [MESAS_PICHINCHA.map((t) => t.id)]);
     await pool.query(`CREATE TABLE IF NOT EXISTS caja_reportes (
       turno_id INTEGER PRIMARY KEY REFERENCES caja_turnos(id), asunto TEXT, html TEXT, destinatarios TEXT,
       enviado_at TIMESTAMPTZ, error TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
-    const nm = await pool.query('SELECT COUNT(*)::int AS n FROM caja_mesas');
+    const nm = await pool.query("SELECT COUNT(*)::int AS n FROM caja_mesas WHERE local='Wheelwright' AND NOT extra AND id <> 'W-COPA'");
     if (!nm.rows[0].n) {
-      for (const t of MESAS_WHEELWRIGHT) {
+      for (const t of MESAS_WHEELWRIGHT.filter((x) => x.local === 'Wheelwright')) {
         await pool.query('INSERT INTO caja_mesas (id, local, sector, corto, nombre, x, y, w, h, lugares, redonda) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
           [t.id, t.local, t.sector, t.corto, t.nombre, t.x, t.y, t.w, t.h, t.lugares, t.redonda]);
       }
@@ -299,7 +313,8 @@ module.exports = function montarCaja(app, pool, h) {
     db.query('INSERT INTO caja_comandas (local, destino, cuenta_id, contenido) VALUES ($1,$2,$3,$4)',
       [local, destino, cuentaId, JSON.stringify({ ...contenido, hora: new Date().toISOString() })]);
   async function imprimirCuenta(db, c, tipo, usuario, extra) {
-    const mesa = (await db.query('SELECT nombre FROM caja_mesas WHERE id=$1', [c.mesa_id])).rows[0] || { nombre: c.mesa_id };
+    const m0 = (await db.query('SELECT nombre FROM caja_mesas WHERE id=$1', [c.mesa_id])).rows[0] || { nombre: c.mesa_id };
+    const mesa = { nombre: nombreMesa(m0.nombre, c.alias) };
     const its = (await db.query('SELECT * FROM caja_items WHERE cuenta_id=$1 AND anulado_at IS NULL ORDER BY id', [c.id])).rows;
     const tot = totales(c, its, await servicioDeCuenta(db, c));
     await imprimir(db, c.local, 'barra', c.id, {
@@ -377,7 +392,7 @@ module.exports = function montarCaja(app, pool, h) {
           const pgs = pagos.rows.filter((p) => p.cuenta_id === c.id);
           return {
             id: c.id, mesa_id: c.mesa_id, numero: c.numero, precuenta: c.precuenta, cubiertos: c.cubiertos,
-            desc_vinos: num(c.desc_vinos), desc_resto: num(c.desc_resto), desc_total: num(c.desc_total), mozo: c.mozo || null,
+            desc_vinos: num(c.desc_vinos), desc_resto: num(c.desc_resto), desc_total: num(c.desc_total), mozo: c.mozo || null, alias: c.alias || null,
             items: its.filter((i) => !i.anulado_at).map((i) => ({ id: i.id, tipo: i.tipo, ref_id: i.ref_id, nombre: i.nombre, precio: num(i.precio), destino: i.destino, cantidad: i.cantidad, nota: i.nota, enviado: !!i.enviado_at })),
             pagos: pgs.map((p) => ({ medio: p.medio, monto: num(p.monto) })),
             pagado: pgs.reduce((a, p) => a + num(p.monto), 0),
@@ -445,6 +460,8 @@ module.exports = function montarCaja(app, pool, h) {
     } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al abrir la mesa'); } finally { client.release(); }
   });
 
+  // nombre de la mesa con el número que le puso el mozo (mesas de afuera)
+  const nombreMesa = (mesaNombre, alias) => mesaNombre + (alias ? ' · Mesa ' + alias : '');
   // el encargado abre una mesa con otro número o nombre (cuando cambia la disposición del salón)
   app.post('/api/caja/mesas', requireCaja, soloEncargado, async (req, res) => {
     const { local } = req.caja;
@@ -544,7 +561,7 @@ module.exports = function montarCaja(app, pool, h) {
       const t = await exigeTurno(pool, local);
       // queda registrado quién, cuándo y en qué mesa (para el reporte de cierre a los socios)
       const r = await pool.query(`UPDATE caja_items i SET anulado_at=now(), anulado_motivo=$1, anulado_por=$2, anulado_turno_id=$3,
-          anulado_mesa=(SELECT m.nombre FROM caja_mesas m WHERE m.id=c.mesa_id)
+          anulado_mesa=(SELECT m.nombre FROM caja_mesas m WHERE m.id=c.mesa_id) || COALESCE(' · Mesa ' || c.alias, '')
         FROM caja_cuentas c WHERE c.id=i.cuenta_id AND i.id=$4 AND c.local=$5 AND c.estado='abierta' AND i.enviado_at IS NOT NULL AND i.anulado_at IS NULL
         RETURNING i.nombre, i.cantidad`, [motivo, nombre, t.id, req.params.id, local]);
       if (!r.rows[0]) return res.status(404).json({ error: 'Ítem no encontrado' });
@@ -560,7 +577,8 @@ module.exports = function montarCaja(app, pool, h) {
       await client.query('BEGIN');
       await exigeTurno(client, local);
       const c = await cuentaDeLocal(client, req.params.id, local, true);
-      const mesa = (await client.query('SELECT nombre FROM caja_mesas WHERE id=$1', [c.mesa_id])).rows[0] || { nombre: c.mesa_id };
+      const m0 = (await client.query('SELECT nombre FROM caja_mesas WHERE id=$1', [c.mesa_id])).rows[0] || { nombre: c.mesa_id };
+      const mesa = { nombre: nombreMesa(m0.nombre, c.alias) };
       const its = (await client.query('SELECT * FROM caja_items WHERE cuenta_id=$1 AND enviado_at IS NULL AND anulado_at IS NULL ORDER BY id', [c.id])).rows;
       if (!its.length) throw fallo(400, 'No hay nada para enviar');
       const fecha = hoyAR(), nota = `Caja · ${mesa.nombre} · comanda #${c.numero}`;
@@ -608,6 +626,8 @@ module.exports = function montarCaja(app, pool, h) {
       const b = req.body || {};
       if (req.caja.rol === 'mozo' && ['desc_vinos', 'desc_resto', 'desc_total', 'precuenta', 'mozo'].some((k) => k in b)) throw fallo(403, 'Esto lo hace el encargado desde la caja principal');
       if ('mozo' in b) await pool.query('UPDATE caja_cuentas SET mozo=$1 WHERE id=$2', [String(b.mozo || '').trim().slice(0, 40) || null, c.id]);
+      // número de mesa que pone el mozo en las mesas de afuera
+      if ('alias' in b) await pool.query('UPDATE caja_cuentas SET alias=$1 WHERE id=$2', [String(b.alias || '').trim().replace(/^mesa\s+/i, '').slice(0, 12) || null, c.id]);
       const desc = (v) => Math.min(100, Math.max(0, num(v)));
       const upd = (await pool.query('UPDATE caja_cuentas SET cubiertos=$1, desc_vinos=$2, desc_resto=$3, desc_total=$4, precuenta=$5 WHERE id=$6 RETURNING *', [
         'cubiertos' in b ? Math.max(0, Math.round(num(b.cubiertos))) : c.cubiertos,
@@ -818,7 +838,10 @@ module.exports = function montarCaja(app, pool, h) {
 
   // ---------- carta desde la planilla de costos (hojas Tragos, Platos y Mediodia) ----------
   // Tragos → Sector 1 (barra). Platos y Mediodia → Sector 2 (cocina). Los vinos ya vienen de la hoja Vinos.
-  const HOJAS_CARTA = [['Tragos', 'barra', 'tabla', ''], ['Platos', 'cocina', 'carta', ''], ['Mediodia', 'cocina', 'carta', 'Mediodía']];
+  const HOJAS_CARTA = {
+    Wheelwright: [['Tragos', 'barra', 'tabla', ''], ['Platos', 'cocina', 'carta', ''], ['Mediodia', 'cocina', 'carta', 'Mediodía']],
+    Pichincha: [['Bebidas', 'barra', 'tabla', ''], ['Platos', 'cocina', 'carta', '']],
+  };
   async function importarCarta(local = 'Wheelwright') {
     const { deTabla, deCarta } = require('./carta-planilla');
     const pl = (await pool.query("SELECT url FROM vino_planillas WHERE local=$1 AND tipo='catalogo'", [local])).rows[0];
@@ -828,7 +851,7 @@ module.exports = function montarCaja(app, pool, h) {
     const meta = await sheets.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties.title' });
     const titulos = meta.data.sheets.map((x) => x.properties.title);
     const resumen = { local, hojas: {}, nuevos: 0, actualizados: 0, pausados: 0 };
-    for (const [hoja, destino, formato, prefijo] of HOJAS_CARTA) {
+    for (const [hoja, destino, formato, prefijo] of HOJAS_CARTA[local] || []) {
       const titulo = titulos.find((t) => norm(t) === norm(hoja));
       if (!titulo) { resumen.hojas[hoja] = 'no está la hoja'; continue; }
       const r = await sheets.spreadsheets.values.get({ spreadsheetId: id, range: `'${titulo.replace(/'/g, "''")}'!A:AD` });
@@ -1027,7 +1050,9 @@ module.exports = function montarCaja(app, pool, h) {
   if (process.env.GOOGLE_CREDENTIALS) {
     setInterval(() => { sincronizarTraslados().catch((e) => console.error('Traslados:', e.message)); }, 15 * 60 * 1000).unref();
     // la carta (tragos, platos, mediodía) se relee de la planilla al arrancar y cada 15 minutos
-    const cartaAuto = () => listo.then(() => importarCarta('Wheelwright')).catch((e) => console.error('Carta desde planilla:', e.message));
+    const cartaAuto = () => listo.then(async () => {
+      for (const l of LOCALES) await importarCarta(l).catch((e) => console.error('Carta desde planilla ' + l + ':', e.message));
+    });
     setTimeout(cartaAuto, 20 * 1000).unref();
     setInterval(cartaAuto, 15 * 60 * 1000).unref();
   }

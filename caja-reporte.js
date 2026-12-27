@@ -18,7 +18,7 @@ async function armarReporte(pool, turnoId, h) {
   const srv = servicioUnit(cfg, t.franja);
   const comisionPct = n(cfg.comision_tarjeta);
 
-  const cuentas = (await pool.query(`SELECT c.*, m.nombre AS mesa FROM caja_cuentas c LEFT JOIN caja_mesas m ON m.id=c.mesa_id
+  const cuentas = (await pool.query(`SELECT c.*, m.nombre || COALESCE(' · Mesa ' || c.alias, '') AS mesa FROM caja_cuentas c LEFT JOIN caja_mesas m ON m.id=c.mesa_id
     WHERE c.cerrada_turno_id=$1 ORDER BY c.cerrada_at`, [t.id])).rows;
   const ids = cuentas.map((c) => c.id);
   const items = ids.length ? (await pool.query('SELECT * FROM caja_items WHERE cuenta_id = ANY($1::int[]) AND anulado_at IS NULL ORDER BY id', [ids])).rows : [];
@@ -27,7 +27,7 @@ async function armarReporte(pool, turnoId, h) {
   const movs = (await pool.query('SELECT * FROM caja_movimientos WHERE turno_id=$1 ORDER BY id', [t.id])).rows;
   const anul = (await pool.query(`SELECT i.*, m.nombre AS mesa_actual FROM caja_items i JOIN caja_cuentas c ON c.id=i.cuenta_id
     LEFT JOIN caja_mesas m ON m.id=c.mesa_id WHERE i.anulado_turno_id=$1 ORDER BY i.anulado_at`, [t.id])).rows;
-  const pasan = (await pool.query(`SELECT c.*, m.nombre AS mesa FROM caja_cuentas c LEFT JOIN caja_mesas m ON m.id=c.mesa_id
+  const pasan = (await pool.query(`SELECT c.*, m.nombre || COALESCE(' · Mesa ' || c.alias, '') AS mesa FROM caja_cuentas c LEFT JOIN caja_mesas m ON m.id=c.mesa_id
     WHERE c.local=$1 AND c.estado='abierta' ORDER BY c.id`, [t.local])).rows;
 
   // ---- ventas (mesas cobradas) ----

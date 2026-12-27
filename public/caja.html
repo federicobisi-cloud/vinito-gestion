@@ -131,7 +131,8 @@ async function cargar() {
   if (S && (!U.sel || !S.mesas.some((m) => m.id === U.sel))) U.sel = (S.mesas.find((m) => m.sector === U.sector) || S.mesas[0] || {}).id;
   render();
 }
-const ORDEN_SECT = ['Salón azul', 'Salón rojo', 'Salón', 'Barra', 'Vereda', 'Planta alta', 'Vino por copa'];
+const ORDEN_SECT = ['Salón azul', 'Salón rojo', 'Salón', 'Planta baja', 'Barra', 'Vereda', 'Afuera', 'Planta alta', 'Vino por copa'];
+const nombreUI = (m, c) => m.nombre + (c && c.alias ? ' · Mesa ' + c.alias : '');
 const esCopa = (id) => /-COPA$/.test(String(id || ''));
 const ordenSectores = () => [...new Set(S.mesas.map((m) => m.sector))].sort((a, b) => (ORDEN_SECT.indexOf(a) + 1 || 99) - (ORDEN_SECT.indexOf(b) + 1 || 99));
 const cuentaDe = (mesaId) => S.cuentas.find((c) => c.mesa_id === mesaId);
@@ -196,12 +197,12 @@ function vSalon() {
   const sectores = ordenSectores();
   const delSector = S.mesas.filter((m) => m.sector === U.sector);
   const mesas = delSector.filter((m) => !m.extra), extras = delSector.filter((m) => m.extra);
-  const aspect = { 'Salón azul': .94, 'Salón rojo': 1.14, Barra: 2.6, Vereda: 1.8, 'Planta alta': 1.6, 'Vino por copa': 3 }[U.sector] || 1.4;
+  const aspect = { 'Salón azul': .94, 'Salón rojo': 1.14, 'Planta baja': 1.4, Barra: 2.6, Vereda: 1.8, Afuera: 1.8, 'Planta alta': 1.6, 'Vino por copa': 3 }[U.sector] || 1.4;
   const planMesas = mesas.map((m) => {
     const c = cuentaDe(m.id);
     const cls = c ? (c.precuenta ? 'pre' : 'oc') : '';
     const mini = esCopa(m.id) ? (c ? c.items.reduce((a, i) => a + i.cantidad, 0) + ' bot.' : 'botellas para copas') : !c ? m.lugares + 'p' : c.pagos.length ? 'pagando' : '$' + Math.round(c.total / 1000) + 'k';
-    return `<button class="mesa ${cls} ${U.sel === m.id ? 'sel' : ''}" aria-label="${esc(m.nombre)}" style="left:${m.x}%;top:${m.y}%;width:${m.w}%;height:${m.h}%;border-radius:${m.redonda ? '999px' : '6px'}" onclick="U.sel='${m.id}';U.mover=false;render()"><b style="font-size:${m.corto.length > 3 ? 11 : 14}px">${esc(m.corto)}</b><small>${mini}</small>${c && c.mozo ? `<small class="mz">${esc(c.mozo)}</small>` : ''}</button>`;
+    return `<button class="mesa ${cls} ${U.sel === m.id ? 'sel' : ''}" aria-label="${esc(m.nombre)}" style="left:${m.x}%;top:${m.y}%;width:${m.w}%;height:${m.h}%;border-radius:${m.redonda ? '999px' : '6px'}" onclick="U.sel='${m.id}';U.mover=false;render()"><b style="font-size:${m.corto.length > 3 ? 11 : 14}px">${esc(c && c.alias ? c.alias : m.corto)}</b><small>${c && c.alias ? esc(m.corto) + ' · ' : ''}${mini}</small>${c && c.mozo ? `<small class="mz">${esc(c.mozo)}</small>` : ''}</button>`;
   }).join('');
   const ocupadas = S.cuentas.filter((c) => !esCopa(c.mesa_id)).length;
   return `<main class="salon">
@@ -280,11 +281,12 @@ function vComanda() {
   const dSel = (k, label, cur) => `<label class="dsel"><span>${label}</span><select class="fs" onchange="desc('${k}',+this.value)">${[0, 5, 10, 15, 20, 25, 30, 50, 100].map((v) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${v ? v + '%' : '—'}</option>`).join('')}</select></label>`;
   const fila = (l, v, st = '') => `<div class="tl" style="${st}"><span>${l}</span><span>${v}</span></div>`;
   return `<aside class="card col">
-    <div class="row-between"><h2 class="h2" style="font-size:20px">${esc(m.nombre)}</h2>
+    <div class="row-between"><h2 class="h2" style="font-size:20px">${esc(nombreUI(m, c))}</h2>
     <span class="tag" style="background:${c ? (c.precuenta ? 'var(--ambL)' : 'var(--wineL)') : '#F1ECE6'};color:${c ? (c.precuenta ? '#5A2A05' : '#5A1526') : 'var(--mut)'}">${c ? (c.precuenta ? 'Precuenta' : 'Ocupada') : 'Libre'}</span></div>
     <div class="row-between" style="flex-wrap:wrap;gap:6px"><span class="mut" style="font-size:12px">${c ? 'Comanda #' + c.numero + ' · ' : ''}${m.lugares || ''} lugares</span>
     ${c ? `<span style="display:flex;align-items:center;gap:5px;font-size:12px" class="mut">Cubiertos <button class="qty" aria-label="Restar cubierto" onclick="cubiertos(${c.cubiertos - 1})">−</button><b style="color:var(--ink);min-width:14px;text-align:center">${c.cubiertos || '—'}</b><button class="qty" aria-label="Sumar cubierto" onclick="cubiertos(${c.cubiertos + 1})">+</button></span>` : ''}
     ${c && !esMozo() ? `<button class="mini" onclick="U.mover=!U.mover;render()">${U.mover ? 'Cancelar' : 'Mover / unir'}</button>` : ''}</div>
+    ${c && m.nombrable ? `<div class="row-between" style="gap:8px"><span class="mut" style="font-size:12px">Nº de mesa</span><input class="fs" style="flex:1;max-width:220px;${c.alias ? '' : 'border-color:var(--amb);background:var(--ambL)'}" inputmode="numeric" aria-label="Número de mesa" placeholder="Poné el número" value="${esc(c.alias || '')}" onchange="ponerAlias(this.value)" onkeydown="if(event.key==='Enter')this.blur()"></div>` : ''}
     ${c ? `<div class="row-between" style="gap:8px"><span class="mut" style="font-size:12px">Mozo</span>${esMozo() ? `<b style="font-size:14px">${esc(c.mozo || 'Sin asignar')}</b>`
       : `<select class="fs" style="flex:1;max-width:220px;${c.mozo ? '' : 'border-color:var(--amb);background:var(--ambL)'}" aria-label="Mozo de la mesa" onchange="ponerMozo(this.value)"><option value="">Sin asignar</option>${[...new Set([...(S.mozos || []), ...(c.mozo ? [c.mozo] : [])])].map((x) => `<option ${c.mozo === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`}</div>` : ''}
     ${U.mover && c ? `<div style="display:flex;gap:6px;background:var(--bg);padding:8px;border-radius:10px"><select class="fs" id="moverIn" style="flex:1"><option value="">Mesa de destino</option>${otras.map((x) => `<option value="${x.id}">${esc(x.nombre)}${cuentaDe(x.id) ? ' · ocupada (se unen)' : ' · libre'}</option>`).join('')}</select><button class="btn2" style="background:var(--ink);color:#fff" onclick="mover()">Confirmar</button></div>` : ''}
@@ -324,6 +326,7 @@ const guardarNota = (id) => { const v = $('#notaIn').value; U.notaIdx = null; ac
 const anular = (id) => { const mo = $('#motivoIn').value; U.anularIdx = null; act(() => api('/items/' + id + '/anular', { body: { motivo: mo } }), 'Ítem anulado. Queda registrado para los socios.'); };
 const desc = (k, v) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { [k]: v } }));
 const cubiertos = (n) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { cubiertos: Math.max(0, n) } }));
+const ponerAlias = (v) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { alias: v } }), v ? 'Mesa ' + v.replace(/^mesa\s+/i, '') : 'Sin número');
 const ponerMozo = (v) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { mozo: v } }), v ? 'Mozo: ' + v : 'Mesa sin mozo asignado');
 const precuenta = () => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { precuenta: true } }), 'Precuenta impresa');
 const enviar = () => act(() => api('/cuentas/' + cuentaSel().id + '/enviar', { body: {} }),
@@ -340,7 +343,7 @@ function vPago() {
   const listo = p.interno ? !!p.persona : p.cub >= 1 && (!precargados || p.cubOk);
   const personas = [...S.socios.map((x) => ['Socio', x]), ...S.personal.map((x) => ['Empleado', x.nombre])];
   return `<div class="modal"><div class="dlg" role="dialog" aria-label="Cobrar">
-    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:22px">${p.interno ? 'Consumo interno · ' : 'Cobrar '}${esc(m.nombre)}</h2><b style="font-family:'Space Grotesk';font-size:26px">${money(p.interno ? totalPago : parte)}</b></div>
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:22px">${p.interno ? 'Consumo interno · ' : 'Cobrar '}${esc(nombreUI(m, c))}</h2><b style="font-family:'Space Grotesk';font-size:26px">${money(p.interno ? totalPago : parte)}</b></div>
     ${!p.interno && S.servicioUnit ? `<div style="background:var(--bg);padding:8px 12px;border-radius:10px;font-size:13px">Incluye servicio de mesa: ${p.cub} × ${money(S.servicioUnit)} = ${money(S.servicioUnit * p.cub)}</div>` : ''}
     ${(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto) ? `<div style="background:var(--okL);color:var(--ok);padding:8px 12px;border-radius:10px;font-size:13px">Incluye descuentos por ${money(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto)}</div>` : ''}
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[...S.medios, 'Consumo interno'].map((x) => `<button class="pill ${(x === 'Consumo interno' ? p.interno : !p.interno && p.medio === x) ? 'onw' : ''}" style="border-radius:10px;min-height:48px" ${x === 'Consumo interno' && c.pagos.length ? 'disabled' : ''} onclick="${x === 'Consumo interno' ? 'U.pago.interno=true' : `U.pago.interno=false;U.pago.medio='${x}'`};render()">${x}</button>`).join('')}</div>
@@ -454,8 +457,8 @@ function vConfig() {
     const e = U.edProd;
     body = `<section class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2 class="h2">Productos de cocina y barra</h2><button class="btn" onclick="U.edProd={categoria:'Tapas',destino:'cocina',activo:true};render()">Nuevo producto</button></div>
       <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--bg);border-radius:12px;padding:12px">
-        <p class="note" style="flex:1 1 300px">Tragos (Sector 1), platos y mediodía (Sector 2) se leen solos de la planilla <b>VINOS VINITO WHEELWRIGHT costos</b> cada 15 minutos: los precios se cambian en la planilla. Los vinos salen de la hoja Vinos. Lo que se saca de la planilla queda pausado.</p>
-        <button class="btn" onclick="act(()=>api('/admin/carta/importar',{body:{local:'Wheelwright'}}),(r)=>'Carta leída: '+Object.entries(r.hojas).map(([h,v])=>h+' '+v).join(' · ')+(r.nuevos?' · '+r.nuevos+' nuevos':'')+(r.pausados?' · '+r.pausados+' pausados':'')).then(cargarAdmin)">Leer la planilla ahora</button></div>
+        <p class="note" style="flex:1 1 300px">La carta se lee sola cada 15 minutos de la planilla de costos de cada local: <b>Wheelwright</b> (Tragos en Sector 1; Platos y Mediodia en Sector 2) y <b>Pichincha</b> (Bebidas en Sector 1; Platos en Sector 2). Los precios se cambian en la planilla. Los vinos salen de la hoja Vinos. Lo que se saca de la planilla queda pausado.</p>
+        ${A.locales.map((l) => `<button class="btn" onclick="act(()=>api('/admin/carta/importar',{body:{local:'${l}'}}),(r)=>'${l}: '+Object.entries(r.hojas).map(([h,v])=>h+' '+v).join(' · ')+(r.nuevos?' · '+r.nuevos+' nuevos':'')+(r.pausados?' · '+r.pausados+' pausados':'')).then(cargarAdmin)">Leer ${l}</button>`).join('')}</div>
       ${e ? `<div style="background:var(--bg);border-radius:12px;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px">
         <label class="lbl">Nombre<input class="fld" id="pN" value="${esc(e.nombre || '')}"></label><label class="lbl">Detalle<input class="fld" id="pD" value="${esc(e.detalle || '')}"></label>
         <label class="lbl">Categoría<input class="fld" id="pC" value="${esc(e.categoria || '')}" list="cats"></label><datalist id="cats">${[...new Set(A.productos.map((p) => p.categoria))].map((c) => `<option>${esc(c)}</option>`).join('')}</datalist>
