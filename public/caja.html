@@ -58,7 +58,7 @@ let S = null;            // estado del servidor
 const U = {              // estado de la pantalla
   vista: 'salon', sector: null, sel: null, cat: null, q: '', pago: null, cierre: null, mover: false, moverA: '',
   notaIdx: null, notaTxt: '', anularIdx: null, motivo: 'Error de carga', op: 'proveedor', opMonto: '', opDet: '', opMedio: 'Efectivo', franja: null,
-  admin: null, adminTab: 'productos', edProd: null,
+  admin: null, adminTab: 'reportes', reportes: null, edProd: null,
 };
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -370,13 +370,26 @@ async function cerrarTurno() {
 }
 
 // ---------- configuración (admin) ----------
+async function cargarReportes() { try { U.reportes = await api('/admin/reportes'); } catch (e) { toast(e.message); U.reportes = { reportes: [], mailConfigurado: false }; } render(); }
 async function cargarAdmin() { try { U.admin = await api('/admin/config'); } catch (e) { toast(e.message); } render(); }
 function vConfig() {
   const A = U.admin;
   if (!A) return '<div class="wrap"><p class="note">Cargando…</p></div>';
-  const tabs = [['productos', 'Productos de cocina y barra'], ['vinos', 'Vinos'], ['usuarios', 'Usuarios de caja'], ['general', 'Caja, turnos y mails']];
+  const tabs = [['reportes', 'Reportes de cierre'], ['productos', 'Productos de cocina y barra'], ['vinos', 'Vinos'], ['usuarios', 'Usuarios de caja'], ['general', 'Caja, turnos y mails']];
   let body = '';
-  if (U.adminTab === 'productos') {
+  if (U.adminTab === 'reportes') {
+    const R = U.reportes;
+    if (!R) { cargarReportes(); body = '<section class="card"><p class="note">Cargando…</p></section>'; }
+    else body = `<section class="card"><h2 class="h2">Reportes de cierre</h2>
+      <p class="note">Al cerrar cada turno se arma el reporte y se manda a los mails de <b>Caja, turnos y mails</b>${(A.config.emails_cierre || []).length ? ` (${esc(A.config.emails_cierre.join(', '))})` : ' (todavía no hay mails cargados)'}. El cajero no lo ve. "Ver" lo arma de nuevo con los datos actuales.</p>
+      ${R.mailConfigurado ? '' : '<div class="alert amb">Falta configurar el envío de mails en Railway (SMTP_USER y SMTP_PASS). Mientras tanto los reportes se pueden ver acá.</div>'}
+      <div style="overflow-x:auto"><table class="t" style="min-width:640px"><thead><tr><th>Cierre</th><th>Local</th><th>Turno</th><th>Cerró</th><th>Mail</th><th></th></tr></thead><tbody>
+      ${R.reportes.map((r) => `<tr><td>${new Date(r.cerrado_at).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${esc(r.local)}</td><td>#${r.numero} · ${esc(r.franja)}</td><td>${esc(r.cerrado_por || '')}</td>
+        <td style="font-size:12px">${r.enviado_at ? `<span style="color:var(--ok);font-weight:600">Enviado</span>` : r.error ? `<span style="color:var(--bad)" title="${esc(r.error)}">No se envió</span>` : '<span class="mut">—</span>'}</td>
+        <td style="white-space:nowrap"><a class="btn2" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="${API}/admin/reportes/${r.id}/ver">Ver</a>
+        <button class="btn2" onclick="act(()=>api('/admin/reportes/${r.id}/enviar',{body:{}}),'Reporte enviado').then(cargarReportes)">${r.enviado_at ? 'Reenviar' : 'Enviar'}</button></td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no hay turnos cerrados.</td></tr>'}
+      </tbody></table></div></section>`;
+  } else if (U.adminTab === 'productos') {
     const e = U.edProd;
     body = `<section class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2 class="h2">Productos de cocina y barra</h2><button class="btn" onclick="U.edProd={categoria:'Tapas',destino:'cocina',activo:true};render()">Nuevo producto</button></div>
       <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--bg);border-radius:12px;padding:12px">
@@ -425,7 +438,7 @@ function vConfig() {
       <div><b style="font-size:13px" class="mut">Turnos</b>${A.locales.map((l) => ((c.turnos || {})[l] || []).map((t) => `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px;margin-top:6px"><span class="mut" style="width:96px;font-size:12px">${l}</span><b style="flex:1">${esc(t.nombre)}</b><span class="mut" style="font-size:12px">${esc(t.horario)}</span><span style="font-size:12px">${t.pasa_mesas ? 'Puede pasar mesas' : 'Cierra con todo cobrado'}</span><label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" class="gSrvF" value="${esc(t.nombre)}" ${((c.servicio_mesa || {}).franjas || []).includes(t.nombre) ? 'checked' : ''}> Cobra servicio</label></div>`).join('')).join('')}</div>
       <div><button class="btn" onclick="guardarGeneral()">Guardar</button></div></section>`;
   }
-  return `<div class="wrap"><nav class="card" style="flex:1 1 200px;max-width:240px;padding:8px;gap:2px">${tabs.map(([k, l]) => `<button class="btn2" style="border:0;text-align:left;min-height:42px;background:${U.adminTab === k ? 'var(--wineL)' : 'transparent'};color:${U.adminTab === k ? '#5A1526' : 'var(--ink)'}" onclick="U.adminTab='${k}';U.edProd=null;render()">${l}</button>`).join('')}</nav>
+  return `<div class="wrap"><nav class="card" style="flex:1 1 200px;max-width:240px;padding:8px;gap:2px">${tabs.map(([k, l]) => `<button class="btn2" style="border:0;text-align:left;min-height:42px;background:${U.adminTab === k ? 'var(--wineL)' : 'transparent'};color:${U.adminTab === k ? '#5A1526' : 'var(--ink)'}" onclick="U.adminTab='${k}';U.edProd=null;U.reportes=null;render()">${l}</button>`).join('')}</nav>
     <div style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:14px">${body}</div></div>`;
 }
 async function guardarProd() {

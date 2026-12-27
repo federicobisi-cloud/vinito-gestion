@@ -176,6 +176,9 @@ module.exports = function montarCaja(app, pool, h) {
     await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS desc_total NUMERIC DEFAULT 0');
     await pool.query('ALTER TABLE caja_productos ADD COLUMN IF NOT EXISTS origen TEXT');
     await pool.query('ALTER TABLE caja_items ADD COLUMN IF NOT EXISTS anulado_mesa TEXT');
+    await pool.query(`CREATE TABLE IF NOT EXISTS caja_reportes (
+      turno_id INTEGER PRIMARY KEY REFERENCES caja_turnos(id), asunto TEXT, html TEXT, destinatarios TEXT,
+      enviado_at TIMESTAMPTZ, error TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
     const nm = await pool.query('SELECT COUNT(*)::int AS n FROM caja_mesas');
     if (!nm.rows[0].n) {
       for (const t of MESAS_WHEELWRIGHT) {
@@ -716,10 +719,47 @@ module.exports = function montarCaja(app, pool, h) {
       await client.query(`UPDATE caja_turnos SET estado='cerrado', cerrado_por=$1, cerrado_at=now(), billetes=$2, contado=$3, esperado=$4, cambio_deja=$5 WHERE id=$6`,
         [nombre, JSON.stringify({ ...billetes, monedas }), contado, esperado, deja, t.id]);
       await client.query('COMMIT');
-      // el reporte para los socios se envía en segundo plano (etapa 3)
-      if (typeof module.exports.alCerrarTurno === 'function') module.exports.alCerrarTurno(t.id).catch((e) => console.error('Reporte de cierre:', e.message));
+      // el reporte para los socios se arma y se envía en segundo plano (el cajero no lo ve)
+      reporteDeCierre(t.id, true).catch((e) => console.error('Reporte de cierre:', e.message));
       res.json({ ok: true, numero: t.numero });
     } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al cerrar el turno'); } finally { client.release(); }
+  });
+
+  // ---------- reporte de cierre para los socios ----------
+  const reporteDeps = () => ({ totales, servicioUnit, config, OPERACIONES, MEDIOS_TARJETA });
+  async function reporteDeCierre(turnoId, enviar) {
+    const { armarReporte, enviarMail } = require('./caja-reporte');
+    const r = await armarReporte(pool, turnoId, reporteDeps());
+    await pool.query(`INSERT INTO caja_reportes (turno_id, asunto, html) VALUES ($1,$2,$3)
+      ON CONFLICT (turno_id) DO UPDATE SET asunto=EXCLUDED.asunto, html=EXCLUDED.html`, [turnoId, r.asunto, r.html]);
+    if (!enviar) return r;
+    const cfg = await config();
+    const para = (cfg.emails_cierre || []).filter(Boolean);
+    try {
+      await enviarMail({ para, asunto: r.asunto, html: r.html });
+      await pool.query('UPDATE caja_reportes SET enviado_at=now(), error=NULL, destinatarios=$1 WHERE turno_id=$2', [para.join(', '), turnoId]);
+    } catch (err) {
+      await pool.query('UPDATE caja_reportes SET error=$1 WHERE turno_id=$2', [err.message, turnoId]);
+      throw err;
+    }
+    return r;
+  }
+  app.get('/api/caja/admin/reportes', requireCajaAdmin, async (req, res) => {
+    try {
+      const r = await pool.query(`SELECT t.id, t.local, t.numero, t.franja, t.abierto_at, t.cerrado_at, t.cerrado_por,
+          r.asunto, r.enviado_at, r.error, r.destinatarios
+        FROM caja_turnos t LEFT JOIN caja_reportes r ON r.turno_id=t.id WHERE t.estado='cerrado' ORDER BY t.cerrado_at DESC LIMIT 60`);
+      res.json({ reportes: r.rows, mailConfigurado: !!(process.env.SMTP_USER && process.env.SMTP_PASS) });
+    } catch (err) { err500(res, err, 'Error al cargar los reportes'); }
+  });
+  // se vuelve a armar con los datos actuales y se muestra como página
+  app.get('/api/caja/admin/reportes/:id/ver', requireCajaAdmin, async (req, res) => {
+    try { const r = await reporteDeCierre(Number(req.params.id), false); res.type('html').send(r.html); }
+    catch (err) { res.status(400).type('text').send(err.message); }
+  });
+  app.post('/api/caja/admin/reportes/:id/enviar', requireCajaAdmin, async (req, res) => {
+    try { const r = await reporteDeCierre(Number(req.params.id), true); res.json({ ok: true, asunto: r.asunto }); }
+    catch (err) { res.status(400).json({ error: err.message }); }
   });
 
   // ---------- impresión (etapa 2): el programa del local toma las comandas pendientes ----------
