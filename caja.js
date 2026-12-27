@@ -171,6 +171,7 @@ module.exports = function montarCaja(app, pool, h) {
       await pool.query('INSERT INTO caja_config (clave, valor) VALUES ($1, $2) ON CONFLICT DO NOTHING',
         [k, JSON.stringify(k === 'traslados_desde' ? hoyAR() : v)]);
     }
+    await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS desc_total NUMERIC DEFAULT 0');
     const nm = await pool.query('SELECT COUNT(*)::int AS n FROM caja_mesas');
     if (!nm.rows[0].n) {
       for (const t of MESAS_WHEELWRIGHT) {
@@ -228,6 +229,11 @@ module.exports = function montarCaja(app, pool, h) {
     req.caja = u;
     next();
   }
+  // mozo: solo abre mesas, agrega productos y envía comandas. Todo lo demás, el encargado desde la caja principal
+  function soloEncargado(req, res, next) {
+    if (req.caja && req.caja.rol === 'mozo') return res.status(403).json({ error: 'Esto lo hace el encargado desde la caja principal' });
+    next();
+  }
   const err500 = (res, err, msg) => { console.error(err); res.status(err.status || 500).json({ error: err.status ? err.message : msg }); };
   const fallo = (status, message) => Object.assign(new Error(message), { status });
 
@@ -260,7 +266,25 @@ module.exports = function montarCaja(app, pool, h) {
       if (it.tipo === 'vino_botella' || it.tipo === 'vino_copa' || it.categoria === 'Vinos por copa') vinos += v; else resto += v;
     }
     const dv = Math.round(vinos * num(cuenta.desc_vinos) / 100), dr = Math.round(resto * num(cuenta.desc_resto) / 100);
-    return { vinos, resto, desc_vinos_monto: dv, desc_resto_monto: dr, total: vinos + resto - dv - dr };
+    const sub = vinos + resto - dv - dr, dt = Math.round(sub * num(cuenta.desc_total) / 100);
+    return { vinos, resto, desc_vinos_monto: dv, desc_resto_monto: dr, desc_total_monto: dt, total: sub - dt };
+  }
+
+  // ---------- impresión ----------
+  // destino 'barra' = SECTOR 1 (comandera de la caja principal: vinos, café, bebidas, operaciones, cierres de mesa)
+  // destino 'cocina' = SECTOR 2 (comandera de cocina: solo platos)
+  const imprimir = (db, local, destino, cuentaId, contenido) =>
+    db.query('INSERT INTO caja_comandas (local, destino, cuenta_id, contenido) VALUES ($1,$2,$3,$4)',
+      [local, destino, cuentaId, JSON.stringify({ ...contenido, hora: new Date().toISOString() })]);
+  async function imprimirCuenta(db, c, tipo, usuario, extra) {
+    const mesa = (await db.query('SELECT nombre FROM caja_mesas WHERE id=$1', [c.mesa_id])).rows[0] || { nombre: c.mesa_id };
+    const its = (await db.query('SELECT * FROM caja_items WHERE cuenta_id=$1 AND anulado_at IS NULL ORDER BY id', [c.id])).rows;
+    const tot = totales(c, its);
+    await imprimir(db, c.local, 'barra', c.id, {
+      tipo, mesa: mesa.nombre, comanda: c.numero, usuario, cubiertos: c.cubiertos,
+      lineas: its.map((i) => ({ cantidad: i.cantidad, nombre: i.nombre, importe: num(i.precio) * i.cantidad })),
+      descuentos: { vinos: num(c.desc_vinos), resto: num(c.desc_resto), total: num(c.desc_total) }, ...tot, ...(extra || {}),
+    });
   }
 
   // ---------- carta del local: vinos con stock + productos ----------
@@ -327,7 +351,7 @@ module.exports = function montarCaja(app, pool, h) {
           const pgs = pagos.rows.filter((p) => p.cuenta_id === c.id);
           return {
             id: c.id, mesa_id: c.mesa_id, numero: c.numero, precuenta: c.precuenta, cubiertos: c.cubiertos,
-            desc_vinos: num(c.desc_vinos), desc_resto: num(c.desc_resto),
+            desc_vinos: num(c.desc_vinos), desc_resto: num(c.desc_resto), desc_total: num(c.desc_total),
             items: its.filter((i) => !i.anulado_at).map((i) => ({ id: i.id, tipo: i.tipo, ref_id: i.ref_id, nombre: i.nombre, precio: num(i.precio), destino: i.destino, cantidad: i.cantidad, nota: i.nota, enviado: !!i.enviado_at })),
             pagos: pgs.map((p) => ({ medio: p.medio, monto: num(p.monto) })),
             pagado: pgs.reduce((a, p) => a + num(p.monto), 0),
@@ -335,13 +359,13 @@ module.exports = function montarCaja(app, pool, h) {
           };
         }),
         carta: req.caja.rol === 'admin' ? ct : sinCostos(ct),
-        movimientos: movs.map((m) => ({ ...m, monto: num(m.monto), signo: (OPERACIONES[m.tipo] || { signo: 1 }).signo, nombre: m.tipo === 'cambio' ? 'Cambio inicial' : (OPERACIONES[m.tipo] || {}).nombre })),
+        movimientos: req.caja.rol === 'mozo' ? [] : movs.map((m) => ({ ...m, monto: num(m.monto), signo: (OPERACIONES[m.tipo] || { signo: 1 }).signo, nombre: m.tipo === 'cambio' ? 'Cambio inicial' : (OPERACIONES[m.tipo] || {}).nombre })),
       });
     } catch (err) { err500(res, err, 'Error al cargar la caja'); }
   });
 
   // ---------- turnos ----------
-  app.post('/api/caja/turnos/abrir', requireCaja, async (req, res) => {
+  app.post('/api/caja/turnos/abrir', requireCaja, soloEncargado, async (req, res) => {
     const { local, nombre } = req.caja;
     const client = await pool.connect();
     try {
@@ -461,7 +485,7 @@ module.exports = function montarCaja(app, pool, h) {
   });
 
   // anula un ítem ya enviado: sale de la cuenta, queda registrado y no vuelve al stock (ya se preparó)
-  app.post('/api/caja/items/:id/anular', requireCaja, async (req, res) => {
+  app.post('/api/caja/items/:id/anular', requireCaja, soloEncargado, async (req, res) => {
     const { local, nombre } = req.caja;
     const motivo = MOTIVOS_ANULACION.includes(req.body.motivo) ? req.body.motivo : null;
     if (!motivo) return res.status(400).json({ error: 'Elegí el motivo' });
@@ -515,8 +539,7 @@ module.exports = function montarCaja(app, pool, h) {
       }
       for (const destino of ['barra', 'cocina']) {
         const lineas = its.filter((i) => i.destino === destino).map((i) => ({ cantidad: i.cantidad, nombre: i.nombre, nota: i.nota }));
-        if (lineas.length) await client.query('INSERT INTO caja_comandas (local, destino, cuenta_id, contenido) VALUES ($1,$2,$3,$4)',
-          [local, destino, c.id, JSON.stringify({ mesa: mesa.nombre, comanda: c.numero, mozo: usuario, hora: new Date().toISOString(), lineas })]);
+        if (lineas.length) await imprimir(client, local, destino, c.id, { tipo: 'comanda', mesa: mesa.nombre, comanda: c.numero, mozo: usuario, lineas });
       }
       await client.query('COMMIT');
       const n = (d) => its.filter((i) => i.destino === d).reduce((a, i) => a + i.cantidad, 0);
@@ -530,18 +553,21 @@ module.exports = function montarCaja(app, pool, h) {
     try {
       const c = await cuentaDeLocal(pool, req.params.id, local);
       const b = req.body || {};
+      if (req.caja.rol === 'mozo' && ['desc_vinos', 'desc_resto', 'desc_total', 'precuenta'].some((k) => k in b)) throw fallo(403, 'Esto lo hace el encargado desde la caja principal');
       const desc = (v) => Math.min(100, Math.max(0, num(v)));
-      await pool.query('UPDATE caja_cuentas SET cubiertos=$1, desc_vinos=$2, desc_resto=$3, precuenta=$4 WHERE id=$5', [
+      const upd = (await pool.query('UPDATE caja_cuentas SET cubiertos=$1, desc_vinos=$2, desc_resto=$3, desc_total=$4, precuenta=$5 WHERE id=$6 RETURNING *', [
         'cubiertos' in b ? Math.max(0, Math.round(num(b.cubiertos))) : c.cubiertos,
         'desc_vinos' in b ? desc(b.desc_vinos) : c.desc_vinos,
         'desc_resto' in b ? desc(b.desc_resto) : c.desc_resto,
-        'precuenta' in b ? !!b.precuenta : c.precuenta, c.id]);
+        'desc_total' in b ? desc(b.desc_total) : c.desc_total,
+        'precuenta' in b ? !!b.precuenta : c.precuenta, c.id])).rows[0];
+      if (b.precuenta) await imprimirCuenta(pool, upd, 'precuenta', req.caja.nombre);
       res.json({ ok: true });
     } catch (err) { err500(res, err, 'Error al guardar'); }
   });
 
   // mueve la cuenta a otra mesa; si la mesa de destino está ocupada, se unen
-  app.post('/api/caja/cuentas/:id/mover', requireCaja, async (req, res) => {
+  app.post('/api/caja/cuentas/:id/mover', requireCaja, soloEncargado, async (req, res) => {
     const { local } = req.caja;
     const client = await pool.connect();
     try {
@@ -568,7 +594,7 @@ module.exports = function montarCaja(app, pool, h) {
   });
 
   // cobra la cuenta o una parte: { medio, partes, comprobante, cuit, cubiertos }
-  app.post('/api/caja/cuentas/:id/pagar', requireCaja, async (req, res) => {
+  app.post('/api/caja/cuentas/:id/pagar', requireCaja, soloEncargado, async (req, res) => {
     const { local, nombre } = req.caja;
     const b = req.body || {};
     if (!MEDIOS.includes(b.medio)) return res.status(400).json({ error: 'Elegí el medio de pago' });
@@ -593,14 +619,18 @@ module.exports = function montarCaja(app, pool, h) {
       await client.query('INSERT INTO caja_pagos (cuenta_id, turno_id, medio, monto, comision_pct, comprobante, cuit, usuario) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
         [c.id, t.id, b.medio, monto, MEDIOS_TARJETA.includes(b.medio) ? num(cfg.comision_tarjeta) : 0, b.comprobante === 'A' ? 'A' : 'B', b.comprobante === 'A' ? String(b.cuit || '').trim() || null : null, nombre]);
       const cerrada = pagado + monto >= tot.total;
-      if (cerrada) await client.query("UPDATE caja_cuentas SET estado='cobrada', cerrada_at=now(), cerrada_turno_id=$1, cerrada_por=$2 WHERE id=$3", [t.id, nombre, c.id]);
+      if (cerrada) {
+        await client.query("UPDATE caja_cuentas SET estado='cobrada', cerrada_at=now(), cerrada_turno_id=$1, cerrada_por=$2 WHERE id=$3", [t.id, nombre, c.id]);
+        const pgs = (await client.query('SELECT medio, monto FROM caja_pagos WHERE cuenta_id=$1 ORDER BY id', [c.id])).rows;
+        await imprimirCuenta(client, { ...c, cubiertos }, 'cierre_mesa', nombre, { pagos: pgs.map((p) => ({ medio: p.medio, monto: num(p.monto) })) });
+      }
       await client.query('COMMIT');
       res.json({ ok: true, monto, cerrada, parte: k, partes, total: tot.total });
     } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al cobrar'); } finally { client.release(); }
   });
 
   // consumo interno de un socio o empleado: no suma ventas ni entra a la caja
-  app.post('/api/caja/cuentas/:id/interno', requireCaja, async (req, res) => {
+  app.post('/api/caja/cuentas/:id/interno', requireCaja, soloEncargado, async (req, res) => {
     const { local, nombre } = req.caja;
     const { persona, tipo } = req.body || {};
     if (!persona || !['Socio', 'Empleado'].includes(tipo)) return res.status(400).json({ error: 'Elegí quién consume' });
@@ -622,7 +652,7 @@ module.exports = function montarCaja(app, pool, h) {
   });
 
   // operaciones de caja
-  app.post('/api/caja/movimientos', requireCaja, async (req, res) => {
+  app.post('/api/caja/movimientos', requireCaja, soloEncargado, async (req, res) => {
     const { local, nombre } = req.caja;
     const b = req.body || {};
     if (!OPERACIONES[b.tipo]) return res.status(400).json({ error: 'Operación inválida' });
@@ -630,8 +660,10 @@ module.exports = function montarCaja(app, pool, h) {
     if (monto <= 0) return res.status(400).json({ error: 'Ingresá un monto mayor a cero' });
     try {
       const t = await exigeTurno(pool, local);
+      const medio = b.medio === 'Transferencia' ? 'Transferencia' : 'Efectivo', detalle = String(b.detalle || '').trim() || null;
       await pool.query('INSERT INTO caja_movimientos (turno_id, tipo, detalle, medio, monto, usuario) VALUES ($1,$2,$3,$4,$5,$6)',
-        [t.id, b.tipo, String(b.detalle || '').trim() || null, b.medio === 'Transferencia' ? 'Transferencia' : 'Efectivo', monto, nombre]);
+        [t.id, b.tipo, detalle, medio, monto, nombre]);
+      await imprimir(pool, local, 'barra', null, { tipo: 'operacion', operacion: OPERACIONES[b.tipo].nombre, signo: OPERACIONES[b.tipo].signo, detalle, medio, monto, usuario: nombre, turno: t.numero });
       res.json({ ok: true });
     } catch (err) { err500(res, err, 'Error al registrar la operación'); }
   });
@@ -644,7 +676,7 @@ module.exports = function montarCaja(app, pool, h) {
   }
 
   // cierre del turno: el cajero solo carga el arqueo (no ve lo esperado ni la diferencia)
-  app.post('/api/caja/turnos/cerrar', requireCaja, async (req, res) => {
+  app.post('/api/caja/turnos/cerrar', requireCaja, soloEncargado, async (req, res) => {
     const { local, nombre } = req.caja;
     const b = req.body || {};
     const client = await pool.connect();
@@ -721,7 +753,7 @@ module.exports = function montarCaja(app, pool, h) {
     try {
       await pool.query(`INSERT INTO caja_usuarios (nombre, login, local, rol, pass_hash) VALUES ($1,$2,$3,$4,$5)
         ON CONFLICT (login, local) DO UPDATE SET nombre=EXCLUDED.nombre, rol=EXCLUDED.rol, pass_hash=EXCLUDED.pass_hash, activo=true`,
-        [String(nombre).trim(), String(login).trim().toLowerCase(), local, rol === 'admin' ? 'admin' : 'cajero', hashPass(password)]);
+        [String(nombre).trim(), String(login).trim().toLowerCase(), local, ['admin', 'mozo'].includes(rol) ? rol : 'cajero', hashPass(password)]);
       res.json({ ok: true });
     } catch (err) { err500(res, err, 'Error al guardar el usuario'); }
   });

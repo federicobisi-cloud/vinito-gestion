@@ -37,7 +37,7 @@ header nav button.on{background:#F6F3EE;color:var(--ink)}
 .prods{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
 .prod{min-height:104px;border:1.5px solid #E6DFD7;border-radius:12px;background:#fff;padding:10px 12px;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;text-align:left;gap:6px;color:var(--ink)}
 .prod:hover:not(:disabled){border-color:var(--wine)}.prod .n{font-weight:600;font-size:14px;line-height:1.25}.prod .d{font-size:12px;color:var(--mut)}
-.tag{font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px}.tag.barra{background:var(--wineL);color:#5A1526}.tag.cocina{background:var(--okL);color:var(--ok)}
+.tag{font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;white-space:nowrap}.tag.barra{background:var(--wineL);color:#5A1526}.tag.cocina{background:var(--okL);color:var(--ok)}
 .stock{font-size:11px;font-weight:700}.stock.low{color:var(--bad)}
 .line{display:flex;flex-direction:column;gap:6px;padding-bottom:8px;border-bottom:1px solid #F1ECE6}
 .qty{width:32px;height:32px;border-radius:8px;border:1px solid #DDD5CC;background:#fff;font-size:16px;color:var(--ink)}
@@ -86,6 +86,9 @@ const ordenSectores = () => [...new Set(S.mesas.map((m) => m.sector))].sort((a, 
 const cuentaDe = (mesaId) => S.cuentas.find((c) => c.mesa_id === mesaId);
 const mesaDe = (id) => S.mesas.find((m) => m.id === id) || { nombre: id };
 const esAdmin = () => S && S.usuario.rol === 'admin';
+const esMozo = () => S && S.usuario.rol === 'mozo';
+const SECT = { barra: 'Sector 1', cocina: 'Sector 2' };
+const ROLES = { cajero: 'Encargado', mozo: 'Mozo', admin: 'Admin' };
 
 // ---------- vistas ----------
 function vLogin() {
@@ -104,6 +107,13 @@ async function login(e) {
   try { await api('/login', { body: { local: $('#lLocal').value, login: $('#lUser').value, password: $('#lPass').value } }); await cargar(); }
   catch (err) { $('#lErr').innerHTML = `<div class="alert bad" role="alert">${esc(err.message)}</div>`; }
 }
+function vEspera() {
+  return `<div class="dark"><div class="card" style="width:100%;max-width:420px;padding:30px;gap:14px">
+    <span class="mut">Hola, ${esc(S.usuario.nombre)} · Vinito ${esc(S.local)}</span>
+    <h1 style="margin:0;font-family:'Space Grotesk';font-size:24px">Todavía no hay un turno abierto</h1>
+    <p style="margin:0">El encargado tiene que abrir el turno desde la caja principal. Esta pantalla se actualiza sola.</p>
+    <button class="btn w big" onclick="cargar()">Actualizar</button><button class="btn2" style="border:0" onclick="salir()">Salir</button></div></div>`;
+}
 function vApertura() {
   const t = S.turnos, pick = U.franja && t.some((x) => x.nombre === U.franja) ? U.franja : (t[0] || {}).nombre;
   const u = S.ultimoCierre;
@@ -117,13 +127,13 @@ function vApertura() {
     <button class="btn2" style="border:0" onclick="salir()">Salir</button></div></div>`;
 }
 function vHeader() {
-  const navs = [['salon', 'Salón'], ['caja', 'Caja'], ...(esAdmin() ? [['config', 'Configuración']] : [])];
+  const navs = esMozo() ? [['salon', 'Salón']] : [['salon', 'Salón'], ['caja', 'Caja'], ...(esAdmin() ? [['config', 'Configuración']] : [])];
   return `<header><div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px"><span class="logo">vinito</span>
     <nav>${navs.map(([k, l]) => `<button class="${U.vista === k ? 'on' : ''}" onclick="ir('${k}')">${l}</button>`).join('')}</nav>
     <span style="font-size:12px;color:#D9D2CB">Vinito ${esc(S.local)} · Turno #${S.turno.numero} · ${esc(S.turno.franja)}</span></div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:13px;color:#D9D2CB">
     <span style="color:#F6F3EE;font-weight:600">${esc(S.usuario.nombre)}</span>
-    <button class="btn w" style="min-height:34px" onclick="abrirCierre()">Cerrar turno</button>
+    ${esMozo() ? '' : '<button class="btn w" style="min-height:34px" onclick="abrirCierre()">Cerrar turno</button>'}
     <button class="btn2" style="background:transparent;color:#F6F3EE;border-color:#5C5350" onclick="salir()">Salir</button></div></header>`;
 }
 function ir(v) { U.vista = v; if (v === 'config') cargarAdmin(); render(); }
@@ -174,7 +184,7 @@ function vCarta() {
     <div style="display:flex;flex-wrap:wrap;gap:8px">${cats.map((c) => `<button class="pill ${!q && U.cat === c ? 'on' : ''}" onclick="U.cat='${esc(c)}';U.q='';render()">${esc(c)}</button>`).join('')}</div>
     <div class="prods">${lista.map((i) => `<button class="prod" ${i.ok ? '' : 'disabled'} onclick="agregar('${i.tipo}',${i.id})">
       <span style="display:flex;flex-direction:column;gap:2px"><span class="n">${esc(i.nombre)}</span><span class="d">${esc(i.det)}</span>${i.stock ? `<span class="stock ${i.low ? 'low' : ''}">${esc(i.stock)}</span>` : ''}</span>
-      <span style="display:flex;width:100%;justify-content:space-between;align-items:center"><b>${money(i.precio)}</b><span class="tag ${i.destino}">${i.destino === 'barra' ? 'Barra' : 'Cocina'}</span></span></button>`).join('') || '<p class="note">Sin productos.</p>'}</div>
+      <span style="display:flex;width:100%;justify-content:space-between;align-items:center"><b>${money(i.precio)}</b><span class="tag ${i.destino}">${SECT[i.destino]}</span></span></button>`).join('') || '<p class="note">Sin productos.</p>'}</div>
   </section>`;
 }
 function renderKeep(el) { const pos = el.selectionStart; render(); const n = document.querySelector('input[aria-label="Buscar producto"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
@@ -195,10 +205,10 @@ function vComanda() {
     <div style="display:flex;align-items:center;gap:10px">
       ${it.enviado ? `<b style="min-width:36px">${it.cantidad} ×</b>` : `<span style="display:flex;align-items:center;gap:4px"><button class="qty" aria-label="Restar uno" onclick="cant(${it.id},${it.cantidad - 1})">−</button><b style="min-width:18px;text-align:center">${it.cantidad}</b><button class="qty" aria-label="Sumar uno" onclick="cant(${it.id},${it.cantidad + 1})">+</button></span>`}
       <span style="flex:1;min-width:0;display:flex;flex-direction:column"><span style="font-weight:600;font-size:14px">${esc(it.nombre)}</span>
-      <span style="font-size:11px;color:${it.enviado ? 'var(--mut)' : 'var(--bad)'}">${it.destino === 'barra' ? 'Barra' : 'Cocina'} · ${it.enviado ? 'enviado' : 'sin enviar'}</span>
+      <span style="font-size:11px;color:${it.enviado ? 'var(--mut)' : 'var(--bad)'}">${SECT[it.destino]} · ${it.enviado ? 'enviado' : 'sin enviar'}</span>
       ${it.nota ? `<span style="font-size:12px;color:var(--wine);font-weight:600">Nota: ${esc(it.nota)}</span>` : ''}</span>
       <b style="font-size:14px">${money(it.precio * it.cantidad)}</b></div>
-    <div style="display:flex;justify-content:flex-end;gap:6px">${it.enviado ? `<button class="btn2" style="color:var(--bad)" onclick="U.anularIdx=${it.id};U.notaIdx=null;render()">Anular</button>` : `<button class="btn2" onclick="U.notaIdx=${it.id};U.notaTxt=${esc(JSON.stringify(it.nota || ''))};U.anularIdx=null;render()">${it.nota ? 'Editar nota' : 'Agregar nota'}</button>`}</div>
+    <div style="display:flex;justify-content:flex-end;gap:6px">${it.enviado ? (esMozo() ? '' : `<button class="btn2" style="color:var(--bad)" onclick="U.anularIdx=${it.id};U.notaIdx=null;render()">Anular</button>`) : `<button class="btn2" onclick="U.notaIdx=${it.id};U.notaTxt=${esc(JSON.stringify(it.nota || ''))};U.anularIdx=null;render()">${it.nota ? 'Editar nota' : 'Agregar nota'}</button>`}</div>
     ${U.notaIdx === it.id ? `<div style="display:flex;gap:6px"><input class="fs" style="flex:1" id="notaIn" placeholder="Ej.: sin sal, punto jugoso, sin hielo" value="${esc(U.notaTxt)}"><button class="btn2" style="background:var(--ink);color:#fff" onclick="guardarNota(${it.id})">Guardar</button></div>` : ''}
     ${U.anularIdx === it.id ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--wineL);border-radius:10px;padding:8px"><b style="font-size:12px;color:#5A1526">Motivo</b>
       <select class="fs" id="motivoIn" style="flex:1 1 150px">${S.motivos.map((x) => `<option>${esc(x)}</option>`).join('')}</select>
@@ -210,25 +220,27 @@ function vComanda() {
     <span class="tag ${c ? 'barra' : ''}" style="background:${c ? (c.precuenta ? 'var(--ambL)' : 'var(--wineL)') : '#F1ECE6'}">${c ? (c.precuenta ? 'Precuenta' : 'Ocupada') : 'Libre'}</span></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><span class="mut" style="font-size:12px">${c ? 'Comanda #' + c.numero + ' · ' : ''}${m.lugares || ''} lugares</span>
     ${c ? `<span style="display:flex;align-items:center;gap:6px;font-size:12px" class="mut">Cubiertos <button class="qty" aria-label="Restar cubierto" onclick="cubiertos(${c.cubiertos - 1})">−</button><b style="color:var(--ink)">${c.cubiertos || '—'}</b><button class="qty" aria-label="Sumar cubierto" onclick="cubiertos(${c.cubiertos + 1})">+</button></span>` : ''}</div>
-    ${c ? `<div style="display:flex;flex-direction:column;gap:8px"><button class="btn2" style="align-self:flex-start" onclick="U.mover=!U.mover;render()">${U.mover ? 'Cancelar' : 'Mover o unir mesa'}</button>
+    ${c && !esMozo() ? `<div style="display:flex;flex-direction:column;gap:8px"><button class="btn2" style="align-self:flex-start" onclick="U.mover=!U.mover;render()">${U.mover ? 'Cancelar' : 'Mover o unir mesa'}</button>
       ${U.mover ? `<div style="display:flex;gap:6px;background:var(--bg);padding:8px;border-radius:10px"><select class="fs" id="moverIn" style="flex:1"><option value="">Elegí la mesa de destino</option>${otras.map((x) => `<option value="${x.id}">${esc(x.nombre)}${cuentaDe(x.id) ? ' · ocupada (se unen)' : ' · libre'}</option>`).join('')}</select><button class="btn2" style="background:var(--ink);color:#fff" onclick="mover()">Confirmar</button></div>` : ''}</div>` : ''}
     <div style="border-top:1px solid var(--line)"></div>
     ${c && c.items.length ? `<div style="display:flex;flex-direction:column;gap:8px">${lineas}</div>
-      <div style="background:var(--bg);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px"><b style="font-size:13px">Descuentos de la mesa</b>
+      ${esMozo() ? '' : `<div style="background:var(--bg);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px"><b style="font-size:13px">Descuentos de la mesa</b>
       <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="mut" style="width:46px;font-size:12px">Vinos</span>${dRow('desc_vinos', c.desc_vinos)}</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="mut" style="width:46px;font-size:12px">Resto</span>${dRow('desc_resto', c.desc_resto)}</div></div>`
+      <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="mut" style="width:46px;font-size:12px">Platos</span>${dRow('desc_resto', c.desc_resto)}</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span class="mut" style="width:46px;font-size:12px">Total</span>${dRow('desc_total', c.desc_total)}</div></div>`}`
       : `<div style="padding:30px 10px;text-align:center;border:1.5px dashed #DDD5CC;border-radius:12px" class="mut">Mesa libre. Tocá un producto para abrirla.</div>`}
     ${c ? `<div style="display:flex;flex-direction:column;gap:5px;font-size:13px">
       <div style="display:flex;justify-content:space-between" class="mut"><span>Vinos</span><span>${money(c.vinos)}</span></div>
       <div style="display:flex;justify-content:space-between" class="mut"><span>Resto del consumo</span><span>${money(c.resto)}</span></div>
       ${c.desc_vinos ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento vinos (${c.desc_vinos}%)</span><span>${money(-c.desc_vinos_monto)}</span></div>` : ''}
-      ${c.desc_resto ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento resto (${c.desc_resto}%)</span><span>${money(-c.desc_resto_monto)}</span></div>` : ''}
+      ${c.desc_resto ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento platos (${c.desc_resto}%)</span><span>${money(-c.desc_resto_monto)}</span></div>` : ''}
+      ${c.desc_total ? `<div style="display:flex;justify-content:space-between;color:var(--ok);font-weight:600"><span>Descuento al total (${c.desc_total}%)</span><span>${money(-c.desc_total_monto)}</span></div>` : ''}
       ${c.pagado ? `<div style="display:flex;justify-content:space-between;font-weight:600"><span>Ya pagado</span><span>${money(c.pagado)}</span></div>` : ''}
       <div style="display:flex;justify-content:space-between;align-items:baseline"><b>Total</b><b style="font-family:'Space Grotesk';font-size:28px">${money(c.total)}</b></div></div>
-      <button class="btn big" ${pend ? '' : 'disabled'} onclick="enviar()">Enviar comanda a barra / cocina${pend ? ' (' + pend + ')' : ''}</button>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button class="btn big" ${pend ? '' : 'disabled'} onclick="enviar()">Enviar comanda${pend ? ' (' + pend + ')' : ''}</button>
+      ${esMozo() ? '<p class="note">El cobro y los cambios de la mesa los hace el encargado desde la caja principal.</p>' : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <button class="btn big" style="background:var(--ambL);color:#5A2A05;border:1.5px solid var(--amb)" onclick="precuenta()">Precuenta</button>
-        <button class="btn w big" ${pend || !c.items.length ? 'disabled' : ''} onclick="abrirPago()">Cobrar</button></div>` : ''}
+        <button class="btn w big" ${pend || !c.items.length ? 'disabled' : ''} onclick="abrirPago()">Cobrar</button></div>`}` : ''}
   </aside>`;
 }
 const cuentaSel = () => cuentaDe(U.sel);
@@ -253,7 +265,7 @@ const desc = (k, v) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PA
 const cubiertos = (n) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { cubiertos: Math.max(0, n) } }));
 const precuenta = () => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { precuenta: true } }), 'Precuenta impresa');
 const enviar = () => act(() => api('/cuentas/' + cuentaSel().id + '/enviar', { body: {} }),
-  (r) => `Comanda #${r.comanda} enviada → ${[r.barra && 'Barra: ' + r.barra, r.cocina && 'Cocina: ' + r.cocina, r.notas && r.notas + (r.notas === 1 ? ' nota' : ' notas')].filter(Boolean).join(' · ')}`);
+  (r) => `Comanda #${r.comanda} enviada → ${[r.barra && 'Sector 1: ' + r.barra, r.cocina && 'Sector 2: ' + r.cocina, r.notas && r.notas + (r.notas === 1 ? ' nota' : ' notas')].filter(Boolean).join(' · ')}`);
 const mover = () => { const to = $('#moverIn').value; if (!to) return; U.mover = false; act(async () => { const r = await api('/cuentas/' + cuentaSel().id + '/mover', { body: { mesa_id: to } }); U.sel = to; U.sector = mesaDe(to).sector; return r; }, (r) => r.unida ? 'Mesas unidas' : 'Mesa movida'); };
 
 // ---------- cobro ----------
@@ -266,7 +278,7 @@ function vPago() {
   const personas = [...S.socios.map((x) => ['Socio', x]), ...S.personal.map((x) => ['Empleado', x.nombre])];
   return `<div class="modal"><div class="dlg" role="dialog" aria-label="Cobrar">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:22px">${p.interno ? 'Consumo interno · ' : 'Cobrar '}${esc(m.nombre)}</h2><b style="font-family:'Space Grotesk';font-size:26px">${money(p.interno ? c.total : parte)}</b></div>
-    ${(c.desc_vinos_monto + c.desc_resto_monto) ? `<div style="background:var(--okL);color:var(--ok);padding:8px 12px;border-radius:10px;font-size:13px">Incluye descuentos por ${money(c.desc_vinos_monto + c.desc_resto_monto)}</div>` : ''}
+    ${(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto) ? `<div style="background:var(--okL);color:var(--ok);padding:8px 12px;border-radius:10px;font-size:13px">Incluye descuentos por ${money(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto)}</div>` : ''}
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[...S.medios, 'Consumo interno'].map((x) => `<button class="pill ${(x === 'Consumo interno' ? p.interno : !p.interno && p.medio === x) ? 'onw' : ''}" style="border-radius:10px;min-height:48px" ${x === 'Consumo interno' && c.pagos.length ? 'disabled' : ''} onclick="${x === 'Consumo interno' ? 'U.pago.interno=true' : `U.pago.interno=false;U.pago.medio='${x}'`};render()">${x}</button>`).join('')}</div>
     ${p.interno ? `<label class="lbl">¿Quién consume?<select class="fld" onchange="U.pago.persona=this.value;render()"><option value="">Elegí socio o empleado</option>${personas.map(([t, n]) => `<option value="${esc(t + '|' + n)}" ${p.persona === t + '|' + n ? 'selected' : ''}>${esc(n)} · ${t}</option>`).join('')}</select></label>
       <div class="note" style="background:var(--bg);padding:10px;border-radius:10px">No suma a las ventas ni entra a la caja. Queda en el reporte de los socios a precio de carta.</div>` : `
@@ -368,13 +380,13 @@ function vConfig() {
       ${e ? `<div style="background:var(--bg);border-radius:12px;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px">
         <label class="lbl">Nombre<input class="fld" id="pN" value="${esc(e.nombre || '')}"></label><label class="lbl">Detalle<input class="fld" id="pD" value="${esc(e.detalle || '')}"></label>
         <label class="lbl">Categoría<input class="fld" id="pC" value="${esc(e.categoria || '')}" list="cats"></label><datalist id="cats">${[...new Set(A.productos.map((p) => p.categoria))].map((c) => `<option>${esc(c)}</option>`).join('')}</datalist>
-        <label class="lbl">Sale por<select class="fld" id="pS"><option value="cocina" ${e.destino === 'cocina' ? 'selected' : ''}>Cocina</option><option value="barra" ${e.destino === 'barra' ? 'selected' : ''}>Barra</option></select></label>
+        <label class="lbl">Se imprime en<select class="fld" id="pS"><option value="cocina" ${e.destino === 'cocina' ? 'selected' : ''}>Sector 2 · cocina</option><option value="barra" ${e.destino === 'barra' ? 'selected' : ''}>Sector 1 · vinos, café, bebidas</option></select></label>
         <label class="lbl">Precio<input class="fld" id="pP" value="${esc(e.precio || '')}" inputmode="numeric"></label><label class="lbl">Costo<input class="fld" id="pK" value="${esc(e.costo || '')}" inputmode="numeric"></label>
         <label class="lbl">Local<select class="fld" id="pL"><option value="">Los dos</option>${A.locales.map((l) => `<option ${e.local === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="lbl">Estado<select class="fld" id="pA"><option value="1">Activo</option><option value="0" ${e.activo === false ? 'selected' : ''}>Pausado</option></select></label>
         <div style="display:flex;gap:8px;align-items:flex-end"><button class="btn" onclick="guardarProd()">Guardar</button><button class="btn2" onclick="U.edProd=null;render()">Cancelar</button></div></div>` : ''}
-      <div style="overflow-x:auto"><table class="t" style="min-width:640px"><thead><tr><th>Producto</th><th>Categoría</th><th>Sale por</th><th>Local</th><th class="r">Precio</th><th class="r">Costo</th><th class="r">Margen</th><th></th></tr></thead><tbody>
-      ${A.productos.map((p, i) => `<tr style="opacity:${p.activo ? 1 : .5}"><td><b>${esc(p.nombre)}</b><br><span class="mut" style="font-size:12px">${esc(p.detalle || '')}</span></td><td>${esc(p.categoria)}</td><td>${p.destino === 'barra' ? 'Barra' : 'Cocina'}</td><td>${esc(p.local || 'Los dos')}</td><td class="r">${money(p.precio)}</td><td class="r">${money(p.costo)}</td><td class="r">${p.precio ? Math.round((p.precio - p.costo) / p.precio * 100) + '%' : '—'}</td><td><button class="btn2" onclick="U.edProd=U.admin.productos[${i}];render()">Editar</button></td></tr>`).join('')}
+      <div style="overflow-x:auto"><table class="t" style="min-width:640px"><thead><tr><th>Producto</th><th>Categoría</th><th>Se imprime en</th><th>Local</th><th class="r">Precio</th><th class="r">Costo</th><th class="r">Margen</th><th></th></tr></thead><tbody>
+      ${A.productos.map((p, i) => `<tr style="opacity:${p.activo ? 1 : .5}"><td><b>${esc(p.nombre)}</b><br><span class="mut" style="font-size:12px">${esc(p.detalle || '')}</span></td><td>${esc(p.categoria)}</td><td>${SECT[p.destino]}</td><td>${esc(p.local || 'Los dos')}</td><td class="r">${money(p.precio)}</td><td class="r">${money(p.costo)}</td><td class="r">${p.precio ? Math.round((p.precio - p.costo) / p.precio * 100) + '%' : '—'}</td><td><button class="btn2" onclick="U.edProd=U.admin.productos[${i}];render()">Editar</button></td></tr>`).join('')}
       </tbody></table></div>
       <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;border-top:1px solid var(--line);padding-top:12px"><b style="width:100%">Aumento de precios</b>
         <label class="lbl">Categoría<select class="fld" id="auC"><option value="">Todas</option>${[...new Set(A.productos.map((p) => p.categoria))].map((c) => `<option>${esc(c)}</option>`).join('')}</select></label>
@@ -389,11 +401,11 @@ function vConfig() {
   } else if (U.adminTab === 'usuarios') {
     body = `<section class="card"><h2 class="h2">Usuarios de caja</h2>
       <table class="t"><thead><tr><th>Nombre</th><th>Usuario</th><th>Local</th><th>Rol</th><th>Estado</th></tr></thead><tbody>
-      ${A.usuarios.map((u) => `<tr><td><b>${esc(u.nombre)}</b></td><td>${esc(u.login)}</td><td>${esc(u.local)}</td><td>${u.rol === 'admin' ? 'Admin' : 'Cajero'}</td><td><button class="btn2" onclick="act(()=>api('/admin/usuarios/${u.id}',{method:'PUT',body:{activo:${!u.activo}}})).then(cargarAdmin)">${u.activo ? 'Activo' : 'Inactivo'}</button></td></tr>`).join('')}</tbody></table>
+      ${A.usuarios.map((u) => `<tr><td><b>${esc(u.nombre)}</b></td><td>${esc(u.login)}</td><td>${esc(u.local)}</td><td>${ROLES[u.rol] || u.rol}</td><td><button class="btn2" onclick="act(()=>api('/admin/usuarios/${u.id}',{method:'PUT',body:{activo:${!u.activo}}})).then(cargarAdmin)">${u.activo ? 'Activo' : 'Inactivo'}</button></td></tr>`).join('')}</tbody></table>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-items:end;background:var(--bg);padding:12px;border-radius:12px">
         <label class="lbl">Nombre<input class="fld" id="uN"></label><label class="lbl">Usuario<input class="fld" id="uL"></label>
         <label class="lbl">Local<select class="fld" id="uLo">${A.locales.map((l) => `<option>${l}</option>`).join('')}</select></label>
-        <label class="lbl">Rol<select class="fld" id="uR"><option value="cajero">Cajero</option><option value="admin">Admin</option></select></label>
+        <label class="lbl">Rol<select class="fld" id="uR"><option value="cajero">Encargado (caja principal)</option><option value="mozo">Mozo (PC de mozos)</option><option value="admin">Admin</option></select></label>
         <label class="lbl">Contraseña<input class="fld" id="uP" type="password" autocomplete="new-password"></label>
         <button class="btn" onclick="guardarUsuario()">Guardar usuario</button></div>
       <p class="note">Si el usuario ya existe en ese local, se le cambia la contraseña.</p></section>`;
@@ -425,7 +437,8 @@ async function guardarGeneral() {
 function render() {
   const app = $('#app');
   if (!S) { app.innerHTML = vLogin(); return; }
-  if (!S.turno) { app.innerHTML = vApertura(); return; }
+  if (!S.turno) { app.innerHTML = esMozo() ? vEspera() : vApertura(); return; }
+  if (esMozo() && U.vista !== 'salon') U.vista = 'salon';
   if (U.vista === 'config' && !esAdmin()) U.vista = 'salon';
   const main = U.vista === 'caja' ? vCaja() : U.vista === 'config' ? vConfig() : vSalon();
   app.innerHTML = vHeader() + main + (U.pago && cuentaSel() ? vPago() : '') + (U.cierre ? vCierre() : '');
