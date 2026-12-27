@@ -176,6 +176,7 @@ module.exports = function montarCaja(app, pool, h) {
     await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS desc_total NUMERIC DEFAULT 0');
     await pool.query('ALTER TABLE caja_productos ADD COLUMN IF NOT EXISTS origen TEXT');
     await pool.query('ALTER TABLE caja_items ADD COLUMN IF NOT EXISTS anulado_mesa TEXT');
+    await pool.query('ALTER TABLE caja_mesas ADD COLUMN IF NOT EXISTS extra BOOLEAN DEFAULT false');
     await pool.query(`CREATE TABLE IF NOT EXISTS caja_reportes (
       turno_id INTEGER PRIMARY KEY REFERENCES caja_turnos(id), asunto TEXT, html TEXT, destinatarios TEXT,
       enviado_at TIMESTAMPTZ, error TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
@@ -345,7 +346,10 @@ module.exports = function montarCaja(app, pool, h) {
     try {
       const [cfg, turno, mesas, cuentas, ultimo] = await Promise.all([
         config(), turnoAbierto(pool, local),
-        pool.query('SELECT * FROM caja_mesas WHERE local=$1 AND activa ORDER BY sector, id', [local]),
+        // las mesas agregadas que ya no tienen cuenta abierta desaparecen solas
+        pool.query(`UPDATE caja_mesas m SET activa=false WHERE m.local=$1 AND m.extra AND m.activa
+          AND NOT EXISTS (SELECT 1 FROM caja_cuentas c WHERE c.mesa_id=m.id AND c.estado='abierta')`, [local])
+          .then(() => pool.query('SELECT * FROM caja_mesas WHERE local=$1 AND activa ORDER BY sector, id', [local])),
         pool.query("SELECT * FROM caja_cuentas WHERE local=$1 AND estado='abierta' ORDER BY id", [local]),
         pool.query("SELECT numero, franja, cerrado_por, cambio_deja FROM caja_turnos WHERE local=$1 AND estado='cerrado' ORDER BY id DESC LIMIT 1", [local]),
       ]);
@@ -435,6 +439,30 @@ module.exports = function montarCaja(app, pool, h) {
       }
       await client.query('COMMIT');
       res.json({ ok: true, cuenta_id: c.id });
+    } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al abrir la mesa'); } finally { client.release(); }
+  });
+
+  // el encargado abre una mesa con otro número o nombre (cuando cambia la disposición del salón)
+  app.post('/api/caja/mesas', requireCaja, soloEncargado, async (req, res) => {
+    const { local } = req.caja;
+    let nombre = String((req.body || {}).nombre || '').trim().slice(0, 30);
+    if (!nombre) return res.status(400).json({ error: 'Escribí el número o nombre de la mesa' });
+    if (/^\d+[a-z]?$/i.test(nombre)) nombre = 'Mesa ' + nombre.toUpperCase();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const t = await exigeTurno(client, local);
+      const sectores = (await client.query('SELECT DISTINCT sector FROM caja_mesas WHERE local=$1 AND NOT extra', [local])).rows.map((r) => r.sector);
+      const sector = sectores.includes(req.body.sector) ? req.body.sector : sectores[0];
+      const dup = (await client.query('SELECT 1 FROM caja_mesas WHERE local=$1 AND activa AND lower(nombre)=lower($2)', [local, nombre])).rows[0];
+      if (dup) throw fallo(409, 'Ya hay una mesa abierta con ese nombre');
+      const id = (local === 'Pichincha' ? 'P' : 'W') + '-X' + Date.now().toString(36).toUpperCase();
+      await client.query(`INSERT INTO caja_mesas (id, local, sector, corto, nombre, lugares, extra, activa) VALUES ($1,$2,$3,$4,$5,$6,true,true)`,
+        [id, local, sector, nombre.replace(/^Mesa\s+/i, ''), nombre, Math.max(0, Math.round(num(req.body.lugares))) || 2]);
+      const n = (await client.query("SELECT COALESCE(MAX(numero),1000)+1 AS n FROM caja_cuentas WHERE local=$1", [local])).rows[0].n;
+      const c = (await client.query('INSERT INTO caja_cuentas (local, mesa_id, numero, turno_id) VALUES ($1,$2,$3,$4) RETURNING id', [local, id, n, t.id])).rows[0];
+      await client.query('COMMIT');
+      res.json({ ok: true, mesa_id: id, cuenta_id: c.id, nombre });
     } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al abrir la mesa'); } finally { client.release(); }
   });
 

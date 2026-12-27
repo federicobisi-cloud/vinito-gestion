@@ -81,6 +81,11 @@ header{flex:0 0 auto;padding:8px 14px}
 .cats button,.lineas>*,.seg button{flex-shrink:0}
 .prods{grid-auto-rows:max-content}
 .prod .d{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.extras{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.xmesa{min-height:34px;padding:0 10px;border-radius:8px;border:1.5px solid var(--wine);background:var(--wine);color:#fff;display:flex;gap:6px;align-items:center;font-size:13px}
+.xmesa small{font-size:11px;opacity:.85}.xmesa.sel{outline:3px solid var(--ink);outline-offset:2px}.xmesa.pre{background:var(--ambL);border-color:var(--amb);color:#5A2A05}
+.nmesa{display:flex;gap:4px;align-items:center}
+body.tactil .xmesa{min-height:46px;font-size:15px}
 /* pantallas bajas (1366×768): todo un poco más compacto */
 @media (max-height:800px){.col{padding:12px;gap:8px}.prod{min-height:80px}.btn.big{min-height:44px}.total{font-size:23px}.salon{gap:10px;padding:10px}}
 /* modo táctil (PC de mozos all in one): todo más grande para el dedo */
@@ -103,7 +108,7 @@ let S = null;            // estado del servidor
 const U = {              // estado de la pantalla
   vista: 'salon', sector: null, sel: null, cat: null, q: '', pago: null, cierre: null, mover: false, moverA: '',
   notaIdx: null, notaTxt: '', anularIdx: null, motivo: 'Error de carga', op: 'proveedor', opMonto: '', opDet: '', opMedio: 'Efectivo', franja: null,
-  admin: null, adminTab: 'reportes', reportes: null, edProd: null,
+  admin: null, adminTab: 'reportes', reportes: null, nuevaMesa: false, edProd: null,
 };
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -188,7 +193,8 @@ async function salir() { await api('/logout', { body: {} }).catch(() => {}); S =
 
 function vSalon() {
   const sectores = ordenSectores();
-  const mesas = S.mesas.filter((m) => m.sector === U.sector);
+  const delSector = S.mesas.filter((m) => m.sector === U.sector);
+  const mesas = delSector.filter((m) => !m.extra), extras = delSector.filter((m) => m.extra);
   const aspect = { 'Salón azul': .94, 'Salón rojo': 1.14, Barra: 2.6, Vereda: 1.8, 'Planta alta': 1.6, 'Vino por copa': 3 }[U.sector] || 1.4;
   const planMesas = mesas.map((m) => {
     const c = cuentaDe(m.id);
@@ -202,11 +208,18 @@ function vSalon() {
     <div class="row-between"><h2 class="h2">Mesas</h2><span class="mut" style="font-size:12px">${ocupadas} ${ocupadas === 1 ? 'ocupada' : 'ocupadas'} · ${mesas.length} en ${esc(U.sector)}</span></div>
     <div class="seg">${sectores.map((s) => `<button class="${U.sector === s ? 'on' : ''}" onclick="elegirSector('${esc(s)}')">${esc(s)}${S.cuentas.some((c) => mesaDe(c.mesa_id).sector === s && !esCopa(c.mesa_id)) ? ' •' : ''}</button>`).join('')}</div>
     <div class="planbox"><div class="plan" style="aspect-ratio:${aspect};width:min(100cqw, calc(100cqh * ${aspect}))">${planMesas}</div></div>
+    ${extras.length || !esMozo() ? `<div class="extras">${extras.map((m) => { const c = cuentaDe(m.id); return `<button class="xmesa ${U.sel === m.id ? 'sel' : ''} ${c && c.precuenta ? 'pre' : ''}" onclick="U.sel='${m.id}';U.mover=false;render()"><b>${esc(m.nombre)}</b><small>${c ? '$' + Math.round(c.total / 1000) + 'k' : ''}</small></button>`; }).join('')}
+      ${esMozo() ? '' : U.nuevaMesa ? `<span class="nmesa"><input class="fs" id="nmIn" placeholder="Nº o nombre" style="width:120px" onkeydown="if(event.key==='Enter')abrirMesaExtra();if(event.key==='Escape'){U.nuevaMesa=false;render()}"><button class="mini" style="background:var(--ink);color:#fff;border-color:var(--ink)" onclick="abrirMesaExtra()">Abrir</button><button class="mini" onclick="U.nuevaMesa=false;render()">×</button></span>` : `<button class="mini" title="Abrir una mesa con otro número, si cambió la disposición del salón" onclick="U.nuevaMesa=true;render();setTimeout(()=>{const i=document.getElementById('nmIn');i&&i.focus()},0)">+ Agregar mesa</button>`}</div>` : ''}
     <div class="leyenda mut"><span>□ Libre</span><span style="color:var(--wine)">■ Ocupada</span><span style="color:var(--amb)">■ Precuenta</span></div>
   </section>
   ${vCarta()}
   ${vComanda()}
   </main>`;
+}
+async function abrirMesaExtra() {
+  const v = (document.getElementById('nmIn') || {}).value || '';
+  try { const r = await api('/mesas', { body: { nombre: v, sector: U.sector } }); U.nuevaMesa = false; U.sel = r.mesa_id; toast(r.nombre + ' abierta en ' + U.sector); await cargar(); }
+  catch (e) { toast(e.message); }
 }
 function elegirSector(s) { U.sector = s; if (mesaDe(U.sel).sector !== s) U.sel = (S.mesas.find((m) => m.sector === s) || {}).id; U.mover = false; render(); }
 function itemsCarta() {

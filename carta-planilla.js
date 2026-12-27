@@ -10,6 +10,8 @@ const precioDe = (v) => {
   return n >= 100 ? Math.round(n) : null; // descarta números chicos (cantidades, márgenes)
 };
 const limpiar = (s) => String(s == null ? '' : s).replace(/\s*\(logo[^)]*\)/gi, '').replace(/\s+/g, ' ').trim();
+// nombre para la caja: sin aclaraciones de porción ("Picada Vinito TM / Comen 2 . Pican 3" → "Picada Vinito TM")
+const nombreCaja = (s) => limpiar(s).replace(/\s*\/\s*comen\b.*$/i, '').trim();
 const letras = (s) => String(s).replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, '');
 const esMayus = (s) => { const l = letras(s); return l.length >= 3 && l === l.toUpperCase(); };
 const capital = (s) => { const t = limpiar(s).split(/\s+-\s+/)[0].trim().toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
@@ -19,7 +21,7 @@ function deTabla(filas, destino) {
   let cat = '';
   filas.slice(1).forEach((f) => {
     if (f[0] && String(f[0]).trim()) cat = capital(f[0]);
-    const nombre = limpiar(f[1]), precio = precioDe(f[3]);
+    const nombre = nombreCaja(f[1]), precio = precioDe(f[3]);
     if (!nombre || precio == null) return;
     const medida = f[5] && f[6] ? `${f[5]} ${f[6]}` : '';
     out.push({ categoria: cat || 'Tragos', nombre, detalle: limpiar([f[2], medida].filter(Boolean).join(' · ')), precio, destino });
@@ -69,7 +71,7 @@ function deCarta(filas, destino, prefijo) {
       }
       if (ing.length > 1 && !detalle) detalle = ing.join(', ');
       else if (ing.length > 1) detalle += ' · ' + ing.join(', ');
-      out.push({ categoria: cat, nombre, detalle, precio: precioDe(cel(r, c + 1)), destino });
+      out.push({ categoria: cat, nombre: nombreCaja(nombre), detalle, precio: precioDe(cel(r, c + 1)), destino });
       usadas.add(r + ':' + c);
     }
   }
