@@ -183,12 +183,23 @@ function vHeader() {
   const navs = esMozo() ? [['salon', 'Salón']] : [['salon', 'Salón'], ['caja', 'Caja'], ...(esAdmin() ? [['config', 'Configuración']] : [])];
   return `<header><div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px"><span class="logo">vinito</span>
     <nav>${navs.map(([k, l]) => `<button class="${U.vista === k ? 'on' : ''}" onclick="ir('${k}')">${l}</button>`).join('')}</nav>
-    <span style="font-size:12px;color:#D9D2CB">Vinito ${esc(S.local)} · ${S.turno ? `Turno #${S.turno.numero} · ${esc(S.turno.franja)}` : 'Sin turno abierto'}</span></div>
+    <span style="font-size:12px;color:#D9D2CB">Vinito ${esc(S.local)} · ${S.turno ? `Turno #${S.turno.numero} · ${esc(S.turno.franja)}` : 'Sin turno abierto'}</span>${vSync()}</div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:13px;color:#D9D2CB">
     <button class="btn2" style="background:transparent;color:#F6F3EE;border-color:#5C5350" title="Botones más grandes para pantallas táctiles" onclick="tactil(!document.body.classList.contains('tactil'))">${document.body.classList.contains('tactil') ? 'Modo mouse' : 'Modo táctil'}</button>
     <span style="color:#F6F3EE;font-weight:600">${esc(S.usuario.nombre)}</span>
     ${esMozo() || !S.turno ? (S.turno ? '' : `<button class="btn w" style="min-height:34px" onclick="ir('salon')">Volver a abrir turno</button>`) : '<button class="btn w" style="min-height:34px" onclick="abrirCierre()">Cerrar turno</button>'}
     <button class="btn2" style="background:transparent;color:#F6F3EE;border-color:#5C5350" onclick="salir()">Salir</button></div></header>`;
+}
+// estado de la conexión con la nube (servidor del local) o aviso de solo lectura (nube)
+function vSync() {
+  const st = 'font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;';
+  if (S.soloLectura) return `<span style="${st}background:#FDEBD3;color:#B45309" title="Este local funciona con el servidor de la PC del local">Solo lectura · se opera desde el local</span>`;
+  const y = S.sync;
+  if (!y) return '';
+  if (y.bloqueado) return `<span style="${st}background:#9A3412;color:#fff" title="${esc(y.error || '')}">La caja de este local pasó a la nube · no se sube nada</span>`;
+  if (y.sinActivar) return `<span style="${st}background:#9A3412;color:#fff" title="${esc(y.error || '')}">Falta conectar con la nube: ${esc(y.error || '')}</span>`;
+  if (!y.online) return `<span style="${st}background:#FDEBD3;color:#B45309" title="La caja sigue funcionando. Todo se sube solo cuando vuelve internet.">Sin internet · sigue funcionando${y.pendientes ? ' · ' + y.pendientes + ' por subir' : ''}</span>`;
+  return y.pendientes > 20 ? `<span style="${st}background:#2E2A29;color:#D9D2CB">Subiendo ${y.pendientes}…</span>` : '';
 }
 function ir(v) { U.vista = v; if (v === 'config') cargarAdmin(); render(); }
 async function salir() { await api('/logout', { body: {} }).catch(() => {}); S = null; render(); }
@@ -501,7 +512,11 @@ function vConfig() {
       <label class="lbl">Socios (separados por coma)<input class="fld" id="gSoc" value="${esc((c.socios || []).join(', '))}"></label>
       <label class="lbl">Mozos que se pueden asignar a las mesas (separados por coma)<input class="fld" id="gMoz" value="${esc((c.mozos || []).join(', '))}"></label>
       <div><b style="font-size:13px" class="mut">Turnos</b>${A.locales.map((l) => ((c.turnos || {})[l] || []).map((t) => `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px;margin-top:6px"><span class="mut" style="width:96px;font-size:12px">${l}</span><b style="flex:1">${esc(t.nombre)}</b><span class="mut" style="font-size:12px">${esc(t.horario)}</span><span style="font-size:12px">${t.pasa_mesas ? 'Puede pasar mesas' : 'Cierra con todo cobrado'}</span><label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" class="gSrvF" value="${esc(t.nombre)}" ${((c.servicio_mesa || {}).franjas || []).includes(t.nombre) ? 'checked' : ''}> Cobra servicio</label></div>`).join('')).join('')}</div>
-      <div><button class="btn" onclick="guardarGeneral()">Guardar</button></div></section>`;
+      <div><button class="btn" onclick="guardarGeneral()">Guardar</button></div></section>
+    <section class="card" style="max-width:720px;gap:10px"><h2 class="h2">Servidor en el local</h2>
+      <p class="note" style="margin:0">Un local con servidor propio sigue funcionando sin internet: la caja corre en su PC principal y sube todo a la nube cuando vuelve la conexión. Mientras tanto, acá se ve todo pero no se opera. Si la PC del local se rompe, tocá <b>Volver a la nube</b> y la caja de ese local se usa desde acá (lo que no llegó a subir queda en la PC del local).</p>
+      ${A.locales.map((l) => { const on = (c.modo_local || []).includes(l); return `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px"><b style="flex:1">${l}</b><span style="font-size:12px">${on ? 'Funciona con el servidor del local' : 'Funciona desde la nube'}</span>${on ? `<button class="btn2" onclick="volverNube('${l}')">Volver a la nube</button>` : ''}</div>`; }).join('')}
+    </section>`;
   }
   return `<div class="wrap"><nav class="card" style="flex:1 1 200px;max-width:240px;padding:8px;gap:2px">${tabs.map(([k, l]) => `<button class="btn2" style="border:0;text-align:left;min-height:42px;background:${U.adminTab === k ? 'var(--wineL)' : 'transparent'};color:${U.adminTab === k ? '#5A1526' : 'var(--ink)'}" onclick="U.adminTab='${k}';U.edProd=null;U.reportes=null;render()">${l}</button>`).join('')}</nav>
     <div style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:14px">${body}</div></div>`;
@@ -512,6 +527,10 @@ async function guardarProd() {
 }
 async function aumento() { try { const r = await api('/admin/productos/aumento', { body: { categoria: $('#auC').value || null, porcentaje: num($('#auP').value), redondear: $('#auR').checked } }); toast('Aumento aplicado a ' + r.productos + ' productos'); await cargarAdmin(); await cargar(); } catch (e) { toast(e.message); } }
 async function guardarUsuario() { try { await api('/admin/usuarios', { body: { nombre: $('#uN').value, login: $('#uL').value, local: $('#uLo').value, rol: $('#uR').value, password: $('#uP').value } }); toast('Usuario guardado'); await cargarAdmin(); } catch (e) { toast(e.message); } }
+async function volverNube(l) {
+  if (!confirm(`¿Pasar la caja de ${l} a la nube? Usalo solo si la PC del local no funciona: desde ese momento se opera desde acá.`)) return;
+  try { await api('/admin/config', { method: 'PUT', body: { modo_local: (A.config.modo_local || []).filter((x) => x !== l) } }); toast(l + ' vuelve a funcionar desde la nube'); await cargarAdmin(); await cargar(); } catch (e) { toast(e.message); }
+}
 async function guardarGeneral() {
   const lista = (v) => v.split(',').map((x) => x.trim()).filter(Boolean);
   try { await api('/admin/config', { method: 'PUT', body: { comision_tarjeta: num($('#gCom').value), cambio_sugerido: num($('#gCam').value), emails_cierre: lista($('#gMails').value), socios: lista($('#gSoc').value), mozos: lista($('#gMoz').value), servicio_mesa: { monto: num($('#gSrv').value), franjas: [...new Set([...document.querySelectorAll('.gSrvF:checked')].map((x) => x.value))] } } }); toast('Configuración guardada'); await cargarAdmin(); } catch (e) { toast(e.message); }

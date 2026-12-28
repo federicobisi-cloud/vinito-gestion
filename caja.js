@@ -12,6 +12,8 @@ const crypto = require('crypto');
 const path = require('path');
 
 const LOCALES = ['Wheelwright', 'Pichincha'];
+// en la PC del local (local.js) la caja corre con su propia base y sincroniza con la nube (caja-sync.js)
+const MODO_LOCAL = LOCALES.includes(process.env.CAJA_MODO_LOCAL) ? process.env.CAJA_MODO_LOCAL : null;
 const MEDIOS = ['Efectivo', 'Débito', 'Crédito', 'Mercado Pago', 'Transferencia'];
 const MEDIOS_TARJETA = ['Débito', 'Crédito'];
 const OPERACIONES = {
@@ -185,6 +187,11 @@ module.exports = function montarCaja(app, pool, h) {
     await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS mozo TEXT');
     await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS alias TEXT');
     await pool.query('ALTER TABLE caja_mesas ADD COLUMN IF NOT EXISTS nombrable BOOLEAN DEFAULT false');
+    await pool.query(`CREATE TABLE IF NOT EXISTS caja_reportes (
+      turno_id INTEGER PRIMARY KEY REFERENCES caja_turnos(id), asunto TEXT, html TEXT, destinatarios TEXT,
+      enviado_at TIMESTAMPTZ, error TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
+    // en el local, mesas, carta y usuarios vienen de la nube: no se siembra nada
+    if (MODO_LOCAL) return;
     // plano de Pichincha: se actualiza en cada arranque; las mesas viejas se dan de baja si no tienen cuenta abierta
     for (const t of MESAS_PICHINCHA) {
       await pool.query(`INSERT INTO caja_mesas (id, local, sector, corto, nombre, x, y, w, h, lugares, redonda, nombrable, activa) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true)
@@ -194,9 +201,6 @@ module.exports = function montarCaja(app, pool, h) {
     }
     await pool.query(`UPDATE caja_mesas m SET activa=false WHERE m.local='Pichincha' AND m.activa AND NOT m.extra AND m.id <> 'P-COPA' AND NOT (m.id = ANY($1::text[]))
       AND NOT EXISTS (SELECT 1 FROM caja_cuentas c WHERE c.mesa_id=m.id AND c.estado='abierta')`, [MESAS_PICHINCHA.map((t) => t.id)]);
-    await pool.query(`CREATE TABLE IF NOT EXISTS caja_reportes (
-      turno_id INTEGER PRIMARY KEY REFERENCES caja_turnos(id), asunto TEXT, html TEXT, destinatarios TEXT,
-      enviado_at TIMESTAMPTZ, error TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
     const nm = await pool.query("SELECT COUNT(*)::int AS n FROM caja_mesas WHERE local='Wheelwright' AND NOT extra AND id <> 'W-COPA'");
     if (!nm.rows[0].n) {
       for (const t of MESAS_WHEELWRIGHT.filter((x) => x.local === 'Wheelwright')) {
@@ -262,10 +266,26 @@ module.exports = function montarCaja(app, pool, h) {
   const err500 = (res, err, msg) => { console.error(err); res.status(err.status || 500).json({ error: err.status ? err.message : msg }); };
   const fallo = (status, message) => Object.assign(new Error(message), { status });
 
+  // en la nube: un local que funciona con su servidor queda de solo lectura (se ve todo, no se opera)
+  const LIBRES = /^\/(login|logout|admin\/|impresion\/|sync\/)/;
+  if (!MODO_LOCAL) {
+    app.use('/api/caja', async (req, res, next) => {
+      if (req.method === 'GET' || LIBRES.test(req.path)) return next();
+      const u = quien(req);
+      if (!u) return next();
+      try {
+        const cfg = await config();
+        if ((cfg.modo_local || []).includes(u.local)) return res.status(409).json({ error: `Vinito ${u.local} funciona con el servidor del local: usá la caja desde las PCs del local.` });
+      } catch (e) { /* si falla la lectura, sigue como siempre */ }
+      next();
+    });
+  }
+
   app.post('/api/caja/login', async (req, res) => {
     await listo;
     const { local, login, password } = req.body || {};
     if (!LOCALES.includes(local)) return res.status(400).json({ error: 'Elegí el local' });
+    if (MODO_LOCAL && local !== MODO_LOCAL) return res.status(400).json({ error: `Esta PC es la caja de ${MODO_LOCAL}` });
     try {
       const r = await pool.query('SELECT * FROM caja_usuarios WHERE lower(login)=lower($1) AND local=$2 AND activo', [String(login || '').trim(), local]);
       const u = r.rows[0];
@@ -383,6 +403,7 @@ module.exports = function montarCaja(app, pool, h) {
         r.rows[0].t ? (await pool.query("SELECT id, nombre, puesto FROM caja_personal WHERE activo AND (local=$1 OR local='Ambos') ORDER BY nombre", [local])).rows : []);
       res.json({
         usuario: req.caja, local, medios: MEDIOS, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
+        sync: h.syncEstado ? h.syncEstado() : null, soloLectura: !MODO_LOCAL && (cfg.modo_local || []).includes(local),
         turnos: (cfg.turnos || {})[local] || [], socios: cfg.socios || [], personal, mozos: cfg.mozos || [], cambioSugerido: num(cfg.cambio_sugerido), servicioUnit: srvUnit,
         turno: turno && { id: turno.id, numero: turno.numero, franja: turno.franja, abierto_por: turno.abierto_por, abierto_at: turno.abierto_at, cambio_inicial: num(turno.cambio_inicial) },
         ultimoCierre: ultimo.rows[0] ? { numero: ultimo.rows[0].numero, franja: ultimo.rows[0].franja, por: ultimo.rows[0].cerrado_por, cambio: num(ultimo.rows[0].cambio_deja) } : null,
@@ -773,7 +794,8 @@ module.exports = function montarCaja(app, pool, h) {
         [nombre, JSON.stringify({ ...billetes, monedas }), contado, esperado, deja, t.id]);
       await client.query('COMMIT');
       // el reporte para los socios se arma y se envía en segundo plano (el cajero no lo ve)
-      reporteDeCierre(t.id, true).catch((e) => console.error('Reporte de cierre:', e.message));
+      // (en el servidor del local lo manda la nube cuando le llega el cierre)
+      if (!MODO_LOCAL) reporteDeCierre(t.id, true).catch((e) => console.error('Reporte de cierre:', e.message));
       res.json({ ok: true, numero: t.numero });
     } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al cerrar el turno'); } finally { client.release(); }
   });
@@ -907,10 +929,11 @@ module.exports = function montarCaja(app, pool, h) {
     } catch (err) { err500(res, err, 'Error al cargar la configuración'); }
   });
   app.put('/api/caja/admin/config', requireCajaAdmin, async (req, res) => {
-    const permitidas = ['comision_tarjeta', 'servicio_mesa', 'mozos', 'cambio_sugerido', 'emails_cierre', 'envio_auto', 'socios', 'turnos', 'traslados_desde'];
+    const permitidas = ['comision_tarjeta', 'servicio_mesa', 'mozos', 'cambio_sugerido', 'emails_cierre', 'envio_auto', 'socios', 'turnos', 'traslados_desde', 'modo_local'];
     try {
       for (const [k, v] of Object.entries(req.body || {})) {
         if (!permitidas.includes(k)) continue;
+        if (k === 'modo_local' && (!Array.isArray(v) || v.some((x) => !LOCALES.includes(x)))) return res.status(400).json({ error: 'Local inválido' });
         if (k === 'emails_cierre' && (!Array.isArray(v) || v.some((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)))) return res.status(400).json({ error: 'Revisá los mails' });
         await pool.query('INSERT INTO caja_config (clave, valor) VALUES ($1,$2) ON CONFLICT (clave) DO UPDATE SET valor=EXCLUDED.valor', [k, JSON.stringify(v)]);
       }
@@ -1060,8 +1083,11 @@ module.exports = function montarCaja(app, pool, h) {
   // ---------- página ----------
   app.get(['/caja', '/caja/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'caja.html')));
 
+  // sincronización con los servidores de los locales
+  if (!MODO_LOCAL) require('./caja-sync').montarNube(app, pool, { config, reporteDeCierre, LOCALES, listo });
+
   // para pruebas y para la etapa de reportes
-  return { totales, carta, efectivoEsperado, sincronizarTraslados, importarCarta, copiarAPlanillaPichincha, config, hashPass };
+  return { listo, totales, carta, efectivoEsperado, sincronizarTraslados, importarCarta, copiarAPlanillaPichincha, config, hashPass };
 };
 module.exports.hashPass = hashPass;
 module.exports.checkPass = checkPass;
