@@ -117,7 +117,8 @@ function armar(item) {
     t.linea('Medio: ' + (c.medio || ''));
     t.alto(true).negrita(true).dos(c.signo < 0 ? 'SALE DE CAJA' : 'ENTRA A CAJA', plata(c.monto)).negrita(false).alto(false);
     t.linea(`Turno #${c.turno || ''} · ${c.usuario || ''}`);
-    t.linea('').linea('').linea('Firma: ______________________________');
+    if (c.destinatario) t.linea('').linea('').linea('Recibí conforme: ___________________').linea('Aclaración: ' + c.destinatario);
+    else t.linea('').linea('').linea('Firma: ______________________________');
   } else if (tipo === 'prueba') {
     t.centro(true).negrita(true).grande(true).linea('PRUEBA').grande(false).negrita(false);
     t.linea(item.destino === 'cocina' ? 'SECTOR 2 · COCINA' : 'SECTOR 1 · PRINCIPAL').linea(hora()).linea('Tildes: áéíóú ñ Ñ ¿¡').centro(false);

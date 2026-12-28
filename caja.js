@@ -16,6 +16,8 @@ const LOCALES = ['Wheelwright', 'Pichincha'];
 const MODO_LOCAL = LOCALES.includes(process.env.CAJA_MODO_LOCAL) ? process.env.CAJA_MODO_LOCAL : null;
 const MEDIOS = ['Efectivo', 'Débito', 'Crédito', 'Mercado Pago', 'Transferencia'];
 const MEDIOS_TARJETA = ['Débito', 'Crédito'];
+// tarjeta y QR piden el número de cupón (para conciliar con el posnet / Mercado Pago)
+const MEDIOS_CUPON = ['Débito', 'Crédito', 'Mercado Pago'];
 const OPERACIONES = {
   ingreso: { nombre: 'Ingreso a caja', signo: 1 },
   socio: { nombre: 'Retiro de socio', signo: -1 },
@@ -187,6 +189,9 @@ module.exports = function montarCaja(app, pool, h) {
     await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS mozo TEXT');
     await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS alias TEXT');
     await pool.query('ALTER TABLE caja_mesas ADD COLUMN IF NOT EXISTS nombrable BOOLEAN DEFAULT false');
+    await pool.query('ALTER TABLE caja_productos ADD COLUMN IF NOT EXISTS extra_cocina TEXT');
+    await pool.query('ALTER TABLE caja_pagos ADD COLUMN IF NOT EXISTS cupon TEXT');
+    await pool.query('ALTER TABLE caja_movimientos ADD COLUMN IF NOT EXISTS destinatario TEXT');
     await pool.query(`CREATE TABLE IF NOT EXISTS caja_reportes (
       turno_id INTEGER PRIMARY KEY REFERENCES caja_turnos(id), asunto TEXT, html TEXT, destinatarios TEXT,
       enviado_at TIMESTAMPTZ, error TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
@@ -402,7 +407,7 @@ module.exports = function montarCaja(app, pool, h) {
       const personal = await pool.query("SELECT to_regclass('caja_personal') AS t").then(async (r) =>
         r.rows[0].t ? (await pool.query("SELECT id, nombre, puesto FROM caja_personal WHERE activo AND (local=$1 OR local='Ambos') ORDER BY nombre", [local])).rows : []);
       res.json({
-        usuario: req.caja, local, medios: MEDIOS, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
+        usuario: req.caja, local, medios: MEDIOS, mediosCupon: MEDIOS_CUPON, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
         sync: h.syncEstado ? h.syncEstado() : null, soloLectura: !MODO_LOCAL && (cfg.modo_local || []).includes(local),
         turnos: (cfg.turnos || {})[local] || [], socios: cfg.socios || [], personal, mozos: cfg.mozos || [], cambioSugerido: num(cfg.cambio_sugerido), servicioUnit: srvUnit,
         turno: turno && { id: turno.id, numero: turno.numero, franja: turno.franja, abierto_por: turno.abierto_por, abierto_at: turno.abierto_at, cambio_inicial: num(turno.cambio_inicial) },
@@ -629,8 +634,17 @@ module.exports = function montarCaja(app, pool, h) {
         const t = await turnoAbierto(client, local);
         await client.query("UPDATE caja_cuentas SET estado='copa', cerrada_at=now(), cerrada_turno_id=$1, cerrada_por=$2 WHERE id=$3", [t.id, usuario, c.id]);
       }
+      // productos que además piden algo a cocina (ej.: desayuno Vinito → huevos revueltos)
+      const extras = new Map();
+      const idsProd = its.filter((i) => i.tipo === 'producto').map((i) => i.ref_id);
+      if (idsProd.length) {
+        for (const r of (await client.query("SELECT id, extra_cocina FROM caja_productos WHERE id = ANY($1::int[]) AND COALESCE(extra_cocina,'') <> ''", [idsProd])).rows) extras.set(r.id, r.extra_cocina);
+      }
       for (const destino of ['barra', 'cocina']) {
         const lineas = its.filter((i) => i.destino === destino).map((i) => ({ cantidad: i.cantidad, nombre: i.nombre, nota: i.nota }));
+        if (destino === 'cocina') {
+          for (const i of its) if (i.tipo === 'producto' && extras.has(i.ref_id)) lineas.push({ cantidad: i.cantidad, nombre: extras.get(i.ref_id), nota: 'Para ' + i.nombre + (i.nota ? ' · ' + i.nota : '') });
+        }
         if (lineas.length) await imprimir(client, local, destino, c.id, { tipo: 'comanda', mesa: mesa.nombre, comanda: c.numero, mozo: c.mozo || usuario, lineas });
       }
       await client.query('COMMIT');
@@ -693,6 +707,8 @@ module.exports = function montarCaja(app, pool, h) {
     const { local, nombre } = req.caja;
     const b = req.body || {};
     if (!MEDIOS.includes(b.medio)) return res.status(400).json({ error: 'Elegí el medio de pago' });
+    const cupon = String(b.cupon || '').trim().slice(0, 40);
+    if (MEDIOS_CUPON.includes(b.medio) && !cupon) return res.status(400).json({ error: 'Cargá el número de cupón' });
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -712,13 +728,13 @@ module.exports = function montarCaja(app, pool, h) {
       const k = pagos.length + 1;
       const monto = partes > 1 && k < partes ? Math.round(tot.total / partes) : tot.total - pagado;
       const cfg = await config();
-      await client.query('INSERT INTO caja_pagos (cuenta_id, turno_id, medio, monto, comision_pct, comprobante, cuit, usuario) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-        [c.id, t.id, b.medio, monto, MEDIOS_TARJETA.includes(b.medio) ? num(cfg.comision_tarjeta) : 0, b.comprobante === 'A' ? 'A' : 'B', b.comprobante === 'A' ? String(b.cuit || '').trim() || null : null, nombre]);
+      await client.query('INSERT INTO caja_pagos (cuenta_id, turno_id, medio, monto, comision_pct, comprobante, cuit, usuario, cupon) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [c.id, t.id, b.medio, monto, MEDIOS_TARJETA.includes(b.medio) ? num(cfg.comision_tarjeta) : 0, b.comprobante === 'A' ? 'A' : 'B', b.comprobante === 'A' ? String(b.cuit || '').trim() || null : null, nombre, MEDIOS_CUPON.includes(b.medio) ? cupon : null]);
       const cerrada = pagado + monto >= tot.total;
       if (cerrada) {
         await client.query("UPDATE caja_cuentas SET estado='cobrada', cerrada_at=now(), cerrada_turno_id=$1, cerrada_por=$2 WHERE id=$3", [t.id, nombre, c.id]);
-        const pgs = (await client.query('SELECT medio, monto FROM caja_pagos WHERE cuenta_id=$1 ORDER BY id', [c.id])).rows;
-        await imprimirCuenta(client, { ...c, cubiertos }, 'cierre_mesa', nombre, { pagos: pgs.map((p) => ({ medio: p.medio, monto: num(p.monto) })) });
+        const pgs = (await client.query('SELECT medio, monto, cupon FROM caja_pagos WHERE cuenta_id=$1 ORDER BY id', [c.id])).rows;
+        await imprimirCuenta(client, { ...c, cubiertos }, 'cierre_mesa', nombre, { pagos: pgs.map((p) => ({ medio: p.cupon ? `${p.medio} · cupón ${p.cupon}` : p.medio, monto: num(p.monto) })) });
       }
       await client.query('COMMIT');
       res.json({ ok: true, monto, cerrada, parte: k, partes, total: tot.total });
@@ -757,9 +773,13 @@ module.exports = function montarCaja(app, pool, h) {
     try {
       const t = await exigeTurno(pool, local);
       const medio = b.medio === 'Transferencia' ? 'Transferencia' : 'Efectivo', detalle = String(b.detalle || '').trim() || null;
-      await pool.query('INSERT INTO caja_movimientos (turno_id, tipo, detalle, medio, monto, usuario) VALUES ($1,$2,$3,$4,$5,$6)',
-        [t.id, b.tipo, detalle, medio, monto, nombre]);
-      await imprimir(pool, local, 'barra', null, { tipo: 'operacion', operacion: OPERACIONES[b.tipo].nombre, signo: OPERACIONES[b.tipo].signo, detalle, medio, monto, usuario: nombre, turno: t.numero });
+      // lo que sale de la caja dice a quién se le paga: el ticket lo firma quien recibe la plata
+      const destinatario = String(b.destinatario || '').trim().slice(0, 80) || null;
+      if (OPERACIONES[b.tipo].signo < 0 && !destinatario) throw fallo(400, 'Indicá a quién se le paga');
+      await pool.query('INSERT INTO caja_movimientos (turno_id, tipo, detalle, medio, monto, usuario, destinatario) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [t.id, b.tipo, detalle, medio, monto, nombre, destinatario]);
+      const texto = [destinatario && 'Para: ' + destinatario, detalle].filter(Boolean).join(' · ') || null;
+      await imprimir(pool, local, 'barra', null, { tipo: 'operacion', operacion: OPERACIONES[b.tipo].nombre, signo: OPERACIONES[b.tipo].signo, detalle: texto, destinatario, medio, monto, usuario: nombre, turno: t.numero });
       res.json({ ok: true });
     } catch (err) { err500(res, err, 'Error al registrar la operación'); }
   });
@@ -864,6 +884,15 @@ module.exports = function montarCaja(app, pool, h) {
     Wheelwright: [['Tragos', 'barra', 'tabla', ''], ['Platos', 'cocina', 'carta', ''], ['Mediodia', 'cocina', 'carta', 'Mediodía']],
     Pichincha: [['Bebidas', 'barra', 'tabla', ''], ['Platos', 'cocina', 'carta', '']],
   };
+  // excepciones a la planilla: productos que salen por otro sector, o que además mandan algo a cocina
+  const AJUSTES_CARTA = {
+    Wheelwright: [
+      { categoria: 'DESAYUNOS', nombre: 'CAMPESTRE', destino: 'barra' },
+      { categoria: 'DESAYUNOS', nombre: 'CLASICO', destino: 'barra' },
+      { categoria: 'DESAYUNOS', nombre: 'VINITO', destino: 'barra', extra_cocina: 'Huevos revueltos' },
+    ],
+  };
+  const ajusteDe = (local, p) => (AJUSTES_CARTA[local] || []).find((a) => norm(p.categoria).includes(a.categoria) && norm(p.nombre) === a.nombre) || {};
   async function importarCarta(local = 'Wheelwright') {
     const { deTabla, deCarta } = require('./carta-planilla');
     const pl = (await pool.query("SELECT url FROM vino_planillas WHERE local=$1 AND tipo='catalogo'", [local])).rows[0];
@@ -886,14 +915,15 @@ module.exports = function montarCaja(app, pool, h) {
         await client.query('BEGIN');
         const vistos = [];
         for (const [i, p] of prods.entries()) {
+          const aj = ajusteDe(local, p), dest = aj.destino || destino, extra = aj.extra_cocina || null;
           const ex = (await client.query('SELECT id FROM caja_productos WHERE local=$1 AND origen=$2 AND categoria=$3 AND nombre=$4 LIMIT 1',
             [local, origen, p.categoria, p.nombre])).rows[0];
           if (ex) {
-            await client.query('UPDATE caja_productos SET detalle=$1, precio=$2, destino=$3, orden=$4, activo=true WHERE id=$5', [p.detalle, p.precio, destino, i, ex.id]);
+            await client.query('UPDATE caja_productos SET detalle=$1, precio=$2, destino=$3, orden=$4, activo=true, extra_cocina=$6 WHERE id=$5', [p.detalle, p.precio, dest, i, ex.id, extra]);
             vistos.push(ex.id); resumen.actualizados++;
           } else {
-            const n = (await client.query('INSERT INTO caja_productos (local, categoria, nombre, detalle, precio, costo, destino, orden, origen) VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8) RETURNING id',
-              [local, p.categoria, p.nombre, p.detalle, p.precio, destino, i, origen])).rows[0];
+            const n = (await client.query('INSERT INTO caja_productos (local, categoria, nombre, detalle, precio, costo, destino, orden, origen, extra_cocina) VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8,$9) RETURNING id',
+              [local, p.categoria, p.nombre, p.detalle, p.precio, dest, i, origen, extra])).rows[0];
             vistos.push(n.id); resumen.nuevos++;
           }
         }

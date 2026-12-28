@@ -345,19 +345,21 @@ const enviar = () => act(() => api('/cuentas/' + cuentaSel().id + '/enviar', { b
 const mover = () => { const to = $('#moverIn').value; if (!to) return; U.mover = false; act(async () => { const r = await api('/cuentas/' + cuentaSel().id + '/mover', { body: { mesa_id: to } }); U.sel = to; U.sector = mesaDe(to).sector; return r; }, (r) => r.unida ? 'Mesas unidas' : 'Mesa movida'); };
 
 // ---------- cobro ----------
-function abrirPago() { const c = cuentaSel(); U.pago = { medio: 'Efectivo', partes: c.pagos.length ? Math.max(2, c.pagos.length + 1) : 1, cub: c.cubiertos || 0, cubOk: !!c.pagos.length, comp: 'B', cuit: '', interno: false, persona: '' }; render(); }
+function abrirPago() { const c = cuentaSel(); U.pago = { medio: 'Efectivo', partes: c.pagos.length ? Math.max(2, c.pagos.length + 1) : 1, cub: c.cubiertos || 0, cubOk: !!c.pagos.length, comp: 'B', cuit: '', cupon: '', interno: false, persona: '' }; render(); }
 function vPago() {
   const c = cuentaSel(), p = U.pago, m = mesaDe(U.sel);
   const totalPago = p.interno ? c.total - c.servicio : c.total - c.servicio + (S.servicioUnit || 0) * p.cub;
   const k = c.pagos.length + 1, parte = p.partes > 1 ? (k >= p.partes ? totalPago - c.pagado : Math.round(totalPago / p.partes)) : totalPago - c.pagado;
   const precargados = c.cubiertos > 0 && !c.pagos.length;
   const listo = p.interno ? !!p.persona : p.cub >= 1 && (!precargados || p.cubOk);
+  p._base = listo;
   const personas = [...S.socios.map((x) => ['Socio', x]), ...S.personal.map((x) => ['Empleado', x.nombre])];
   return `<div class="modal"><div class="dlg" role="dialog" aria-label="Cobrar">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:22px">${p.interno ? 'Consumo interno · ' : 'Cobrar '}${esc(nombreUI(m, c))}</h2><b style="font-family:'Space Grotesk';font-size:26px">${money(p.interno ? totalPago : parte)}</b></div>
     ${!p.interno && S.servicioUnit ? `<div style="background:var(--bg);padding:8px 12px;border-radius:10px;font-size:13px">Incluye servicio de mesa: ${p.cub} × ${money(S.servicioUnit)} = ${money(S.servicioUnit * p.cub)}</div>` : ''}
     ${(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto) ? `<div style="background:var(--okL);color:var(--ok);padding:8px 12px;border-radius:10px;font-size:13px">Incluye descuentos por ${money(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto)}</div>` : ''}
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[...S.medios, 'Consumo interno'].map((x) => `<button class="pill ${(x === 'Consumo interno' ? p.interno : !p.interno && p.medio === x) ? 'onw' : ''}" style="border-radius:10px;min-height:48px" ${x === 'Consumo interno' && c.pagos.length ? 'disabled' : ''} onclick="${x === 'Consumo interno' ? 'U.pago.interno=true' : `U.pago.interno=false;U.pago.medio='${x}'`};render()">${x}</button>`).join('')}</div>
+    ${!p.interno && pideCupon(p.medio) ? `<label class="lbl">Número de cupón (${esc(p.medio)})<input class="fld" id="pagoCupon" inputmode="numeric" placeholder="Nº de cupón o de operación" value="${esc(p.cupon)}" oninput="U.pago.cupon=this.value;$('#btnPago').disabled=!pagoListo()"></label>` : ''}
     ${p.interno ? `<label class="lbl">¿Quién consume?<select class="fld" onchange="U.pago.persona=this.value;render()"><option value="">Elegí socio o empleado</option>${personas.map(([t, n]) => `<option value="${esc(t + '|' + n)}" ${p.persona === t + '|' + n ? 'selected' : ''}>${esc(n)} · ${t}</option>`).join('')}</select></label>
       <div class="note" style="background:var(--bg);padding:10px;border-radius:10px">No suma a las ventas ni entra a la caja. Queda en el reporte de los socios a precio de carta.</div>` : `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--bg);border-radius:10px;padding:10px">
@@ -373,9 +375,11 @@ function vPago() {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['B', 'Ticket B', 'Consumidor final'], ['A', 'Factura A', 'Con CUIT']].map(([v, l, d]) => `<button class="pill ${p.comp === v ? 'on' : ''}" style="border-radius:10px;min-height:54px" onclick="U.pago.comp='${v}';render()">${l}<br><small>${d}</small></button>`).join('')}</div>
     ${p.comp === 'A' ? `<label class="lbl">CUIT del cliente<input class="fld" placeholder="30-00000000-0" value="${esc(p.cuit)}" onchange="U.pago.cuit=this.value"></label>` : ''}`}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn big" style="background:#fff;color:var(--ink);border:1.5px solid #DDD5CC" onclick="U.pago=null;render()">Cancelar</button>
-    <button class="btn w big" ${listo ? '' : 'disabled'} onclick="confirmarPago()">${p.interno ? 'Registrar consumo interno' : p.partes > 1 ? `Cobrar parte ${k} de ${p.partes}` : 'Confirmar y emitir'}</button></div>
+    <button class="btn w big" id="btnPago" ${listo && (p.interno || !pideCupon(p.medio) || String(p.cupon).trim()) ? '' : 'disabled'} onclick="confirmarPago()">${p.interno ? 'Registrar consumo interno' : p.partes > 1 ? `Cobrar parte ${k} de ${p.partes}` : 'Confirmar y emitir'}</button></div>
   </div></div>`;
 }
+function pideCupon(medio) { return (S.mediosCupon || []).includes(medio); }
+function pagoListo() { const p = U.pago; return !!p && !!p._base && (p.interno || !pideCupon(p.medio) || String(p.cupon).trim().length > 0); }
 async function confirmarPago() {
   const c = cuentaSel(), p = U.pago;
   try {
@@ -384,9 +388,9 @@ async function confirmarPago() {
       await api('/cuentas/' + c.id + '/interno', { body: { tipo, persona } });
       U.pago = null; toast('Consumo interno de ' + persona + ' registrado');
     } else {
-      const r = await api('/cuentas/' + c.id + '/pagar', { body: { medio: p.medio, partes: p.partes, cubiertos: p.cub, comprobante: p.comp, cuit: p.cuit } });
+      const r = await api('/cuentas/' + c.id + '/pagar', { body: { medio: p.medio, partes: p.partes, cubiertos: p.cub, comprobante: p.comp, cuit: p.cuit, cupon: p.cupon } });
       if (r.cerrada) { U.pago = null; toast(mesaDe(U.sel).nombre + ' cobrada: ' + money(r.total) + (r.partes > 1 ? ' en ' + r.partes + ' partes' : ' · ' + p.medio)); }
-      else toast(`Parte ${r.parte} de ${r.partes} cobrada: ${money(r.monto)} · ${p.medio}`);
+      else { toast(`Parte ${r.parte} de ${r.partes} cobrada: ${money(r.monto)} · ${p.medio}`); p.cupon = ''; }
     }
     await cargar();
   } catch (e) { toast(e.message); }
@@ -403,17 +407,20 @@ function vCaja() {
     <span style="font-size:12px;font-weight:600;color:${o.signo > 0 ? 'var(--ok)' : 'var(--bad)'}">${o.signo > 0 ? 'Suma a la caja' : 'Resta de la caja'}</span>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="lbl">Monto<input class="fld" id="opMonto" inputmode="numeric" placeholder="0"></label>
     <label class="lbl">Medio<select class="fld" id="opMedio"><option>Efectivo</option><option>Transferencia</option></select></label></div>
-    <label class="lbl">Detalle<input class="fld" id="opDet" placeholder="Proveedor y comprobante, socio, empleado, motivo…"></label>
+    ${o.signo < 0 ? `<label class="lbl">¿A quién se le paga?<input class="fld" id="opDest" placeholder="Nombre de quien recibe la plata"></label>` : ''}
+    <label class="lbl">Detalle<input class="fld" id="opDet" placeholder="${o.signo < 0 ? 'Motivo, factura o comprobante…' : 'Motivo…'}"></label>
+    ${o.signo < 0 ? `<span class="note">Sale un ticket por la comandera principal para que lo firme quien recibe la plata.</span>` : ''}
     <button class="btn big" onclick="registrarOp()">Registrar operación</button></section>
   </div>
   <section class="card" style="flex:999 1 480px;min-width:0"><h2 class="h2">Movimientos del turno #${S.turno.numero}</h2>
     <div style="overflow-x:auto"><table class="t" style="min-width:560px"><thead><tr><th>Hora</th><th>Operación</th><th>Detalle</th><th>Medio</th><th>Usuario</th><th class="r">Monto</th></tr></thead><tbody>
-    ${movs.slice().reverse().map((m) => `<tr><td class="mut">${new Date(m.created_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</td><td><b>${esc(m.nombre)}</b></td><td>${esc(m.detalle || '—')}</td><td>${esc(m.medio)}</td><td>${esc(m.usuario)}</td><td class="r" style="font-weight:700;color:${m.signo > 0 ? 'var(--ok)' : 'var(--bad)'}">${money(m.signo * m.monto)}</td></tr>`).join('')}
+    ${movs.slice().reverse().map((m) => `<tr><td class="mut">${new Date(m.created_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</td><td><b>${esc(m.nombre)}</b></td><td>${m.destinatario ? `<b>${esc(m.destinatario)}</b>${m.detalle ? ' · ' : ''}` : ''}${esc(m.detalle || (m.destinatario ? '' : '—'))}</td><td>${esc(m.medio)}</td><td>${esc(m.usuario)}</td><td class="r" style="font-weight:700;color:${m.signo > 0 ? 'var(--ok)' : 'var(--bad)'}">${money(m.signo * m.monto)}</td></tr>`).join('')}
     </tbody></table></div></section></div>`;
 }
 function registrarOp() {
-  const monto = $('#opMonto').value, medio = $('#opMedio').value, detalle = $('#opDet').value;
-  act(() => api('/movimientos', { body: { tipo: U.op, monto, medio, detalle } }), S.operaciones[U.op].nombre + ' registrado');
+  const monto = $('#opMonto').value, medio = $('#opMedio').value, detalle = $('#opDet').value, destinatario = ($('#opDest') || {}).value || '';
+  if (S.operaciones[U.op].signo < 0 && !destinatario.trim()) return toast('Indicá a quién se le paga');
+  act(() => api('/movimientos', { body: { tipo: U.op, monto, medio, detalle, destinatario } }), S.operaciones[U.op].nombre + ' registrado · se imprime el ticket para firmar');
 }
 
 // ---------- cierre (arqueo a ciegas) ----------

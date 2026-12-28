@@ -25,6 +25,9 @@ async function armarReporte(pool, turnoId, h) {
   const pagosCta = ids.length ? (await pool.query('SELECT cuenta_id, medio, monto, comision_pct FROM caja_pagos WHERE cuenta_id = ANY($1::int[])', [ids])).rows : [];
   const pagos = (await pool.query('SELECT medio, monto, comision_pct FROM caja_pagos WHERE turno_id=$1', [t.id])).rows;
   const movs = (await pool.query('SELECT * FROM caja_movimientos WHERE turno_id=$1 ORDER BY id', [t.id])).rows;
+  const cupones = (await pool.query(`SELECT p.created_at, p.medio, p.monto, p.cupon, m.nombre || COALESCE(' · Mesa ' || c.alias, '') AS mesa
+    FROM caja_pagos p JOIN caja_cuentas c ON c.id=p.cuenta_id LEFT JOIN caja_mesas m ON m.id=c.mesa_id
+    WHERE p.turno_id=$1 AND COALESCE(p.cupon,'') <> '' ORDER BY p.medio, p.id`, [t.id]).catch(() => ({ rows: [] }))).rows;
   const anul = (await pool.query(`SELECT i.*, m.nombre AS mesa_actual FROM caja_items i JOIN caja_cuentas c ON c.id=i.cuenta_id
     LEFT JOIN caja_mesas m ON m.id=c.mesa_id WHERE i.anulado_turno_id=$1 ORDER BY i.anulado_at`, [t.id])).rows;
   const pasan = (await pool.query(`SELECT c.*, m.nombre || COALESCE(' · Mesa ' || c.alias, '') AS mesa FROM caja_cuentas c LEFT JOIN caja_mesas m ON m.id=c.mesa_id
@@ -146,6 +149,8 @@ async function armarReporte(pool, turnoId, h) {
   cuerpo.push(seccion('Ventas por medio de pago', mediosArr.length ? tabla([['Medio'], ['Cobros', 1], ['Monto', 1], ['Comisión', 1], ['Neto', 1]],
     mediosArr.map((m) => `<tr>${td(esc(m.medio))}${td(m.n, 1)}${td(plata(m.monto), 1)}${td(m.com ? plata(-m.com) : '—', 1, m.com ? `color:${C.bad}` : '')}${td(plata(m.monto - m.com), 1)}</tr>`),
     [['Total'], [mediosArr.reduce((a, m) => a + m.n, 0), 1], [plata(cobrado), 1], [plata(-comisionTotal), 1], [plata(cobrado - comisionTotal), 1]]) : vacio('No hubo cobros.')));
+  if (cupones.length) cuerpo.push(seccion('Cupones de tarjeta y QR', tabla([['Hora'], ['Mesa'], ['Medio'], ['Cupón'], ['Monto', 1]],
+    cupones.map((p) => `<tr>${td(hora(p.created_at))}${td(esc(p.mesa || ''))}${td(esc(p.medio))}${td(esc(p.cupon))}${td(plata(n(p.monto)), 1)}</tr>`))));
   const mozosArr = [...porMozo.values()].sort((a, b) => b.ventas - a.ventas);
   cuerpo.push(seccion('Ventas por mozo', mozosArr.length ? tabla([['Mozo'], ['Mesas', 1], ['Cubiertos', 1], ['Ventas', 1], ['Ticket promedio', 1], ['Descuentos', 1]],
     mozosArr.map((m) => `<tr>${td(esc(m.mozo))}${td(m.mesas, 1)}${td(m.cub, 1)}${td(plata(m.ventas), 1)}${td(plata(m.mesas ? m.ventas / m.mesas : 0), 1)}${td(m.desc ? plata(m.desc) : '—', 1)}</tr>`)) : vacio('No hubo mesas cobradas.')));
@@ -175,7 +180,7 @@ async function armarReporte(pool, turnoId, h) {
     descMesas.map((x) => `<tr>${td(hora(x.hora))}${td(esc(x.mesa))}${td(x.vinos ? x.vinos + '%' : '—', 1)}${td(x.platos ? x.platos + '%' : '—', 1)}${td(x.total ? x.total + '%' : '—', 1)}${td(plata(x.monto), 1)}${td(esc(x.por))}</tr>`),
     [['Total'], [''], [plata(desc.vinos), 1], [plata(desc.platos), 1], [plata(desc.total), 1], [plata(descuentos), 1], ['']]) : vacio('No hubo descuentos.')));
   cuerpo.push(seccion('Movimientos de caja', movsArr.length ? tabla([['Hora'], ['Operación'], ['Detalle'], ['Medio'], ['Usuario'], ['Monto', 1]],
-    movsArr.map((m) => `<tr>${td(hora(m.created_at))}${td(esc(m.op.nombre))}${td(esc(m.detalle || '—'))}${td(esc(m.medio))}${td(esc(m.usuario))}${td(plata(m.op.signo * n(m.monto)), 1, `font-weight:600;color:${m.op.signo > 0 ? C.ok : C.bad}`)}</tr>`)) : vacio('No hubo operaciones de caja.')));
+    movsArr.map((m) => `<tr>${td(hora(m.created_at))}${td(esc(m.op.nombre))}${td(esc([m.destinatario && 'Para: ' + m.destinatario, m.detalle].filter(Boolean).join(' · ') || '—'))}${td(esc(m.medio))}${td(esc(m.usuario))}${td(plata(m.op.signo * n(m.monto)), 1, `font-weight:600;color:${m.op.signo > 0 ? C.ok : C.bad}`)}</tr>`)) : vacio('No hubo operaciones de caja.')));
   const filasB = Object.entries(billetes).filter(([k]) => k !== 'monedas').sort((a, b) => Number(b[0]) - Number(a[0]))
     .map(([d, q]) => `<tr>${td(plata(Number(d)))}${td(q, 1)}${td(plata(Number(d) * q), 1)}</tr>`);
   if (n(billetes.monedas)) filasB.push(`<tr>${td('Monedas y otros')}${td('', 1)}${td(plata(billetes.monedas), 1)}</tr>`);
