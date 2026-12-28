@@ -538,7 +538,7 @@ function renderSinScroll(app) {
 function tactil(on) { document.body.classList.toggle('tactil', on); try { localStorage.setItem('cajaTactil', on ? '1' : '0'); } catch (e) {} render(); }
 (function () { let v = null; try { v = localStorage.getItem('cajaTactil'); } catch (e) {} document.body.classList.toggle('tactil', v ? v === '1' : matchMedia('(pointer: coarse)').matches); })();
 cargar();
-setInterval(() => { if (S && !U.pago && !U.cierre && U.notaIdx == null && U.anularIdx == null && document.activeElement.tagName !== 'INPUT') cargar(); }, 15000);
+setInterval(() => { if (S && U.vista !== 'config' && !U.pago && !U.cierre && U.notaIdx == null && U.anularIdx == null && document.activeElement.tagName !== 'INPUT') cargar(); }, 15000);
 </script>
 </body>
 </html>
