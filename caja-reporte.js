@@ -129,8 +129,7 @@ async function armarReporte(pool, turnoId, h) {
     <div style="font-size:11px;color:${C.mut};font-weight:600">${l}</div><div style="font-size:19px;font-weight:700;color:${color || C.ink};margin-top:2px">${v}</div></div></td>`;
 
   const kpis = [
-    ['Ventas netas', plata(ventasNetas)], ['Costo de mercadería', plata(costoTotal)], ['Comisión tarjetas', plata(comisionTotal)],
-    ['Ganancia bruta', plata(ganancia), ganancia >= 0 ? C.ok : C.bad], ['Margen', pct(ventasNetas ? ganancia / ventasNetas * 100 : 0)], ['Ingreso real (sin comisión)', plata(cobrado - comisionTotal)],
+    ['Ventas netas', plata(ventasNetas)], ['Costo de mercadería', plata(costoTotal)], ['Ganancia bruta', plata(ganancia), ganancia >= 0 ? C.ok : C.bad],
     ['Mesas', String(mesas)], ['Cubiertos', String(cubiertos)], ['Ticket promedio', plata(mesas ? ventasNetas / mesas : 0)],
     ['Promedio por cubierto', plata(cubiertos ? ventasNetas / cubiertos : 0)], ['Descuentos', plata(descuentos)], ['Negativos', `${negativos.length} · ${plata(negTotal)}`, negativos.length ? C.bad : C.ink],
   ];
@@ -143,9 +142,7 @@ async function armarReporte(pool, turnoId, h) {
     ${negativos.length === 1 ? 'Hubo 1 negativo' : `Hubo ${negativos.length} negativos`} por ${plata(negTotal)}. Detalle en la sección "Negativos".</div></td></tr>` : '';
 
   const cuerpo = [];
-  cuerpo.push(seccion('Resumen del turno', `<table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse">${filasKpi.join('')}</table>
-    <p style="margin:8px 0 0;font-size:12px;color:${C.mut}">Ventas a precio de carta ${plata(ventasCarta)} − descuentos ${plata(descuentos)}${servicio ? ` + servicio de mesa ${plata(servicio)}` : ''} = ventas netas ${plata(ventasNetas)}.
-    Comisión de tarjetas: ${pct(comisionPct)} sobre débito y crédito. Tragos y platos todavía sin costo cargado.</p>`));
+  cuerpo.push(seccion('Resumen del turno', `<table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse">${filasKpi.join('')}</table>`));
   cuerpo.push(seccion('Ventas por medio de pago', mediosArr.length ? tabla([['Medio'], ['Cobros', 1], ['Monto', 1], ['Comisión', 1], ['Neto', 1]],
     mediosArr.map((m) => `<tr>${td(esc(m.medio))}${td(m.n, 1)}${td(plata(m.monto), 1)}${td(m.com ? plata(-m.com) : '—', 1, m.com ? `color:${C.bad}` : '')}${td(plata(m.monto - m.com), 1)}</tr>`),
     [['Total'], [mediosArr.reduce((a, m) => a + m.n, 0), 1], [plata(cobrado), 1], [plata(-comisionTotal), 1], [plata(cobrado - comisionTotal), 1]]) : vacio('No hubo cobros.')));
