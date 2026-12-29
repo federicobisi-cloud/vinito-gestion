@@ -271,6 +271,16 @@ module.exports = function montarCaja(app, pool, h) {
   const err500 = (res, err, msg) => { console.error(err); res.status(err.status || 500).json({ error: err.status ? err.message : msg }); };
   const fallo = (status, message) => Object.assign(new Error(message), { status });
 
+  // cuándo consultó por última vez el agente de impresión de cada local (para avisar si se cerró)
+  const ultimaConsultaAgente = {};
+  async function estadoImpresion(local) {
+    const ult = ultimaConsultaAgente[local] || 0;
+    const r = (await pool.query(`SELECT COUNT(*)::int AS n FROM caja_comandas WHERE local=$1 AND impreso_at IS NULL
+      AND created_at < now() - interval '20 seconds' AND created_at > now() - interval '6 hours'`, [local]).catch(() => ({ rows: [{ n: 0 }] }))).rows[0];
+    // conectada: null = todavía no consultó desde que arrancó el servidor
+    return { conectada: ult ? Date.now() - ult < 30000 : null, sinImprimir: r.n };
+  }
+
   // en la nube: un local que funciona con su servidor queda de solo lectura (se ve todo, no se opera)
   const LIBRES = /^\/(login|logout|admin\/|impresion\/|sync\/)/;
   if (!MODO_LOCAL) {
@@ -408,7 +418,7 @@ module.exports = function montarCaja(app, pool, h) {
         r.rows[0].t ? (await pool.query("SELECT id, nombre, puesto FROM caja_personal WHERE activo AND (local=$1 OR local='Ambos') ORDER BY nombre", [local])).rows : []);
       res.json({
         usuario: req.caja, local, medios: MEDIOS, mediosCupon: MEDIOS_CUPON, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
-        sync: h.syncEstado ? h.syncEstado() : null, soloLectura: !MODO_LOCAL && (cfg.modo_local || []).includes(local),
+        sync: h.syncEstado ? h.syncEstado() : null, impresion: await estadoImpresion(local), soloLectura: !MODO_LOCAL && (cfg.modo_local || []).includes(local),
         turnos: (cfg.turnos || {})[local] || [], socios: cfg.socios || [], personal, mozos: cfg.mozos || [], cambioSugerido: num(cfg.cambio_sugerido), servicioUnit: srvUnit,
         turno: turno && { id: turno.id, numero: turno.numero, franja: turno.franja, abierto_por: turno.abierto_por, abierto_at: turno.abierto_at, cambio_inicial: num(turno.cambio_inicial) },
         ultimoCierre: ultimo.rows[0] ? { numero: ultimo.rows[0].numero, franja: ultimo.rows[0].franja, por: ultimo.rows[0].cerrado_por, cambio: num(ultimo.rows[0].cambio_deja) } : null,
@@ -869,6 +879,7 @@ module.exports = function montarCaja(app, pool, h) {
   app.get('/api/caja/impresion/pendientes', requireImpresora, async (req, res) => {
     try {
       const local = LOCALES.includes(req.query.local) ? req.query.local : null;
+      if (local) ultimaConsultaAgente[local] = Date.now();
       const r = await pool.query(`SELECT id, local, destino, contenido, created_at FROM caja_comandas
         WHERE impreso_at IS NULL AND ($1::text IS NULL OR local=$1) AND created_at > now() - interval '6 hours' ORDER BY id LIMIT 50`, [local]);
       res.json({ comandas: r.rows });

@@ -174,14 +174,16 @@ async function ciclo() {
   ocupado = true;
   try {
     const { comandas } = await api('/api/caja/impresion/pendientes?local=' + encodeURIComponent(CFG.local));
+    const trabadas = new Set(); // una comandera que falla no frena a la otra
     for (const item of comandas) {
+      if (trabadas.has(item.destino)) continue;
       try {
         await imprimir(item.destino, armar(item));
         await api(`/api/caja/impresion/${item.id}/impresa`, { method: 'POST', body: '{}' });
         log(`impreso #${item.id} · ${item.destino === 'cocina' ? 'Sector 2' : 'Sector 1'} · ${(item.contenido || {}).tipo || 'comanda'} ${(item.contenido || {}).mesa || ''}`);
       } catch (e) {
         log(`ERROR imprimiendo #${item.id} (${item.destino}): ${e.message} · se reintenta`);
-        break; // respeta el orden: no imprime lo siguiente hasta que salga este
+        trabadas.add(item.destino); // en esa comandera respeta el orden: no imprime lo siguiente hasta que salga este
       }
     }
     ultimoError = '';

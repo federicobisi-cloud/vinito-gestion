@@ -162,7 +162,21 @@ if (Test-Path $agCfg) {
     # iniciar.bat lo vuelve a abrir solo en 5 segundos, ya con el servidor del local
     Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*agente.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
   }
-  Ok 'El agente imprime desde el servidor del local (la config anterior quedó en config.json.nube)'
+  # versión nueva del agente y arranque oculto (sin ventana que alguien pueda cerrar sin querer)
+  Copy-Item "$APP\agente-impresion\agente.js" 'C:\vinito-impresion\agente.js' -Force
+  $vbs = 'C:\vinito-impresion\oculto.vbs'
+  Set-Content $vbs 'CreateObject("WScript.Shell").Run "cmd /c cd /d C:\vinito-impresion && iniciar.bat >> agente.log 2>&1", 0, False' -Encoding ASCII
+  $inicio = [Environment]::GetFolderPath('Startup')
+  if (-not $inicio -or -not (Test-Path $inicio)) { $inicio = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup" }
+  $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut("$inicio\Impresion Vinito.lnk")
+  $lnk.TargetPath = "$env:windir\System32\wscript.exe"
+  $lnk.Arguments = "`"$vbs`""
+  $lnk.WorkingDirectory = 'C:\vinito-impresion'
+  $lnk.Save()
+  # se reinicia el agente: se cierran las ventanas viejas y arranca oculto
+  Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'cmd.exe' -and $_.CommandLine -like '*iniciar.bat*') -or ($_.Name -eq 'node.exe' -and $_.CommandLine -like '*agente.js*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Start-Process "$env:windir\System32\wscript.exe" -ArgumentList "`"$vbs`""
+  Ok 'El agente imprime desde el servidor del local, arranca oculto con Windows (registro: C:\vinito-impresion\agente.log)'
 } else { Write-Host '   No está C:\vinito-impresion\config.json: el agente se configura aparte' -ForegroundColor Yellow }
 
 # ---------- 7. Acceso directo ----------

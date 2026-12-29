@@ -193,6 +193,12 @@ function vHeader() {
 // estado de la conexión con la nube (servidor del local) o aviso de solo lectura (nube)
 function vSync() {
   const st = 'font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;';
+  const imp = S.impresion;
+  const avisoImp = imp && !S.soloLectura && (imp.conectada === false || imp.sinImprimir)
+    ? `<span style="${st}background:#B91C1C;color:#fff" title="Revisá en la PC principal que esté abierta la ventana Impresion Vinito y que las comanderas estén prendidas">${imp.conectada === false ? 'Comanderas sin conexión · no se imprime' : imp.sinImprimir + (imp.sinImprimir === 1 ? ' comanda sin imprimir' : ' comandas sin imprimir')}</span>` : '';
+  return avisoImp + vSyncBase(st);
+}
+function vSyncBase(st) {
   if (S.soloLectura) return `<span style="${st}background:#FDEBD3;color:#B45309" title="Este local funciona con el servidor de la PC del local">Solo lectura · se opera desde el local</span>`;
   const y = S.sync;
   if (!y) return '';
