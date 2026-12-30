@@ -30,8 +30,9 @@ const TABLAS_PUSH = {
   caja_movimientos: ['id'],
   caja_copas_abiertas: ['local', 'vino_id'],
   vino_movimientos: ['id'],
+  caja_fichadas: ['id'],
 };
-const CON_LOCAL = ['caja_turnos', 'caja_mesas', 'caja_cuentas', 'caja_copas_abiertas', 'vino_movimientos'];
+const CON_LOCAL = ['caja_turnos', 'caja_mesas', 'caja_cuentas', 'caja_copas_abiertas', 'vino_movimientos', 'caja_fichadas'];
 
 // cada local puede tener su propia clave (CAJA_SYNC_TOKEN_WHEELWRIGHT, CAJA_SYNC_TOKEN_PICHINCHA);
 // CAJA_SYNC_TOKEN sirve como clave común (la que se cargó primero, para Wheelwright)
@@ -83,7 +84,7 @@ function montarNube(app, pool, d) {
     const local = req.syncLocal, off = OFFSET[local];
     await listo;
     try {
-      const [cfg, us, pr, ms, vs, vl, ub, st] = await Promise.all([
+      const [cfg, us, pr, ms, vs, vl, ub, st, pe] = await Promise.all([
         pool.query('SELECT clave, valor FROM caja_config'),
         pool.query('SELECT * FROM caja_usuarios WHERE local=$1', [local]),
         pool.query('SELECT * FROM caja_productos WHERE local IS NULL OR local=$1', [local]),
@@ -94,8 +95,9 @@ function montarNube(app, pool, d) {
         pool.query('SELECT vino_id, local, ubicaciones FROM vino_ubicaciones WHERE local=$1', [local]).catch(() => ({ rows: [] })),
         // stock de la nube sin contar lo que subió el propio local (eso el local ya lo tiene)
         pool.query('SELECT vino_id, COALESCE(SUM(cantidad),0) AS stock FROM vino_movimientos WHERE local=$1 AND NOT (id >= $2 AND id < $3) GROUP BY vino_id', [local, off, off + RANGO]),
+        pool.query('SELECT id, nombre, dni, activo FROM caja_personal').catch(() => ({ rows: [] })),
       ]);
-      const out = { config: cfg.rows, usuarios: us.rows, productos: pr.rows, mesas: ms.rows, vinos: vs.rows, vino_locales: vl.rows, ubicaciones: ub.rows, stock: st.rows, hora: new Date().toISOString() };
+      const out = { config: cfg.rows, usuarios: us.rows, productos: pr.rows, mesas: ms.rows, vinos: vs.rows, vino_locales: vl.rows, ubicaciones: ub.rows, stock: st.rows, personal: pe.rows, hora: new Date().toISOString() };
       if (req.query.inicial) {
         // para arrancar: numeración de turnos y comandas, y las copas que quedaron abiertas
         const [t, c, cp] = await Promise.all([
@@ -212,7 +214,7 @@ async function disparadoresLocal(pool, local) {
   for (const t of Object.keys(TABLAS_PUSH)) {
     await pool.query(`DROP TRIGGER IF EXISTS sync_${t} ON ${t}; CREATE TRIGGER sync_${t} AFTER INSERT OR UPDATE OR DELETE ON ${t} FOR EACH ROW EXECUTE FUNCTION sync_encolar()`);
   }
-  for (const t of ['caja_turnos', 'caja_cuentas', 'caja_items', 'caja_pagos', 'caja_movimientos', 'vino_movimientos']) {
+  for (const t of ['caja_turnos', 'caja_cuentas', 'caja_items', 'caja_pagos', 'caja_movimientos', 'vino_movimientos', 'caja_fichadas']) {
     await pool.query(`SELECT setval(pg_get_serial_sequence('${t}','id'), GREATEST($1, (SELECT COALESCE(MAX(id),0) FROM ${t})))`, [off]);
   }
 }
@@ -252,6 +254,7 @@ function iniciarLocal(pool, { local, nube, token, log = console }) {
       for (const v of d.vino_locales) await upsert(client, cols, 'vino_locales', ['vino_id', 'local'], v);
       for (const u of d.ubicaciones || []) await upsert(client, cols, 'vino_ubicaciones', ['vino_id', 'local'], u);
       for (const u of d.usuarios) await upsert(client, cols, 'caja_usuarios', ['id'], u);
+      for (const p of d.personal || []) await upsert(client, cols, 'caja_personal', ['id'], p);
       for (const p of d.productos) await upsert(client, cols, 'caja_productos', ['id'], p);
       for (const m of d.mesas) await upsert(client, cols, 'caja_mesas', ['id'], m);
       // stock que viene de la nube: una fila "nube" por vino (id negativo, no se sube)

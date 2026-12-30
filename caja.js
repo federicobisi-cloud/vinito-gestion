@@ -197,11 +197,25 @@ module.exports = function montarCaja(app, pool, h) {
     await pool.query('ALTER TABLE caja_productos ADD COLUMN IF NOT EXISTS extra_cocina TEXT');
     await pool.query('ALTER TABLE caja_pagos ADD COLUMN IF NOT EXISTS cupon TEXT');
     await pool.query('ALTER TABLE caja_movimientos ADD COLUMN IF NOT EXISTS destinatario TEXT');
+    // personal que ficha con su DNI (lo carga el admin en la nube; el local lo baja) y sus fichadas (las hace el reloj de cada local)
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS caja_personal (
+        id SERIAL PRIMARY KEY, nombre TEXT NOT NULL, dni TEXT NOT NULL, activo BOOLEAN DEFAULT true, created_at TIMESTAMPTZ DEFAULT now()
+      );
+      CREATE TABLE IF NOT EXISTS caja_fichadas (
+        id SERIAL PRIMARY KEY, personal_id INTEGER NOT NULL, local TEXT NOT NULL, tipo TEXT NOT NULL, momento TIMESTAMPTZ NOT NULL DEFAULT now(),
+        origen TEXT DEFAULT 'reloj', usuario TEXT, nota TEXT, anulada BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS idx_caja_fichadas_persona ON caja_fichadas(personal_id, local, momento);
+      ALTER TABLE caja_personal ADD COLUMN IF NOT EXISTS dni TEXT;
+      ALTER TABLE caja_personal ADD COLUMN IF NOT EXISTS activo BOOLEAN DEFAULT true;`);
     await pool.query(`CREATE TABLE IF NOT EXISTS caja_reportes (
       turno_id INTEGER PRIMARY KEY REFERENCES caja_turnos(id), asunto TEXT, html TEXT, destinatarios TEXT,
       enviado_at TIMESTAMPTZ, error TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
     // en el local, mesas, carta y usuarios vienen de la nube: no se siembra nada
     if (MODO_LOCAL) return;
+    // en la nube un DNI es de una sola persona (en el local no se exige: manda lo que baja de la nube)
+    await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_caja_personal_dni ON caja_personal(dni)').catch((e) => console.error('Índice de DNI del personal:', e.message));
     // plano de Pichincha: se actualiza en cada arranque; las mesas viejas se dan de baja si no tienen cuenta abierta
     for (const t of MESAS_PICHINCHA) {
       await pool.query(`INSERT INTO caja_mesas (id, local, sector, corto, nombre, x, y, w, h, lugares, redonda, nombrable, activa) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true)
@@ -425,8 +439,8 @@ module.exports = function montarCaja(app, pool, h) {
       ]) : [{ rows: [] }, { rows: [] }];
       const ct = await carta(pool, local);
       const movs = turno ? (await pool.query('SELECT id, tipo, detalle, medio, monto, usuario, created_at FROM caja_movimientos WHERE turno_id=$1 ORDER BY id', [turno.id])).rows : [];
-      const personal = await pool.query("SELECT to_regclass('caja_personal') AS t").then(async (r) =>
-        r.rows[0].t ? (await pool.query("SELECT id, nombre, puesto FROM caja_personal WHERE activo AND (local=$1 OR local='Ambos') ORDER BY nombre", [local])).rows : []);
+      // empleados (para cargar su consumo a costo): los mismos que fichan con el DNI
+      const personal = (await pool.query('SELECT id, nombre FROM caja_personal WHERE activo ORDER BY nombre').catch(() => ({ rows: [] }))).rows;
       res.json({
         usuario: req.caja, local, medios: MEDIOS, mediosCupon: MEDIOS_CUPON, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
         sync: h.syncEstado ? h.syncEstado() : null, impresion: await estadoImpresion(local), soloLectura: !MODO_LOCAL && (cfg.modo_local || []).includes(local),
@@ -966,6 +980,135 @@ module.exports = function montarCaja(app, pool, h) {
   app.post('/api/caja/admin/carta/importar', requireCajaAdmin, async (req, res) => {
     try { res.json(await importarCarta(LOCALES.includes(req.body.local) ? req.body.local : 'Wheelwright')); }
     catch (err) { err500(res, Object.assign(err, { status: err.status || 400 }), 'Error al leer la planilla'); }
+  });
+
+  // ---------- pantalla de ingreso: usuarios del local y reloj del personal ----------
+  // en la PC del local (red interna) se muestran los usuarios para entrar con un clic; en la nube no se listan
+  app.get('/api/caja/acceso', async (req, res) => {
+    await listo;
+    if (!MODO_LOCAL) return res.json({ local: null, usuarios: [] });
+    try {
+      const r = await pool.query("SELECT nombre, login, rol FROM caja_usuarios WHERE local=$1 AND activo AND rol <> 'admin' ORDER BY (rol = 'mozo'), nombre", [MODO_LOCAL]);
+      res.json({ local: MODO_LOCAL, usuarios: r.rows });
+    } catch (err) { err500(res, err, 'Error al cargar los usuarios'); }
+  });
+
+  const LIMITE_JORNADA = 16 * 3600 * 1000;   // un ingreso sin egreso de hace más de 16 h se toma como olvido: lo siguiente es un ingreso nuevo
+  const intentosReloj = new Map();
+  app.post('/api/caja/fichar', async (req, res) => {
+    await listo;
+    const ip = req.ip || '';
+    const ahora = Date.now();
+    const lista = (intentosReloj.get(ip) || []).filter((t) => ahora - t < 60000);
+    if (lista.length >= 20) return res.status(429).json({ error: 'Demasiados intentos: esperá un minuto' });
+    lista.push(ahora); intentosReloj.set(ip, lista);
+    const local = MODO_LOCAL || (req.body || {}).local;
+    const dni = String((req.body || {}).dni || '').replace(/\D/g, '');
+    if (!LOCALES.includes(local)) return res.status(400).json({ error: 'Elegí el local' });
+    if (dni.length < 6 || dni.length > 9) return res.status(400).json({ error: 'Ingresá tu DNI sin puntos' });
+    try {
+      if (!MODO_LOCAL && ((await config()).modo_local || []).includes(local)) return res.status(409).json({ error: `En ${local} se ficha desde la PC del local` });
+      const p = (await pool.query('SELECT id, nombre FROM caja_personal WHERE dni=$1 AND activo ORDER BY id DESC LIMIT 1', [dni])).rows[0];
+      if (!p) return res.status(404).json({ error: 'Ese DNI no está cargado. Pedile al encargado que lo agregue.' });
+      const ult = (await pool.query('SELECT tipo, momento FROM caja_fichadas WHERE personal_id=$1 AND local=$2 AND NOT anulada ORDER BY momento DESC LIMIT 1', [p.id, local])).rows[0];
+      const hace = ult ? ahora - new Date(ult.momento).getTime() : Infinity;
+      // el mismo DNI dos veces seguidas (doble Enter): no se registra de nuevo
+      if (ult && hace < 60000) return res.json({ nombre: p.nombre, tipo: ult.tipo, momento: ult.momento, repetida: true });
+      const tipo = ult && ult.tipo === 'ingreso' && hace < LIMITE_JORNADA ? 'egreso' : 'ingreso';
+      const olvido = !!(ult && ult.tipo === 'ingreso' && hace >= LIMITE_JORNADA);
+      const f = (await pool.query("INSERT INTO caja_fichadas (personal_id, local, tipo, origen) VALUES ($1,$2,$3,'reloj') RETURNING momento", [p.id, local, tipo])).rows[0];
+      let horas = null;
+      if (tipo === 'egreso') horas = Math.round((new Date(f.momento) - new Date(ult.momento)) / 360000) / 10;
+      res.json({ nombre: p.nombre, tipo, momento: f.momento, horas, olvido });
+    } catch (err) { err500(res, err, 'Error al fichar'); }
+  });
+
+  // horas de cada persona: cada ingreso se cierra con el egreso siguiente
+  function resumenHoras(filas) {
+    const porPersona = new Map();
+    for (const f of filas) {
+      if (f.anulada) continue;
+      const k = f.personal_id + '|' + f.local;
+      if (!porPersona.has(k)) porPersona.set(k, { personal_id: f.personal_id, nombre: f.nombre, dni: f.dni, local: f.local, horas: 0, jornadas: 0, sinEgreso: 0, sinIngreso: 0, abierto: null });
+      const r = porPersona.get(k);
+      if (f.tipo === 'ingreso') { if (r.abierto) r.sinEgreso++; r.abierto = f; }
+      else if (r.abierto) { r.horas += (new Date(f.momento) - new Date(r.abierto.momento)) / 3600000; r.jornadas++; r.abierto = null; }
+      else r.sinIngreso++;
+    }
+    return [...porPersona.values()].map((r) => ({ ...r, horas: Math.round(r.horas * 100) / 100, enCurso: !!r.abierto, abierto: undefined }))
+      .sort((a, b) => a.local.localeCompare(b.local) || a.nombre.localeCompare(b.nombre));
+  }
+  const momentoAR = (v) => {   // 'AAAA-MM-DDTHH:MM' en hora de Argentina
+    const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})$/.exec(String(v || '').trim());
+    return m ? `${m[1]}T${m[2]}:00-03:00` : null;
+  };
+
+  app.get('/api/caja/admin/personal', requireCajaAdmin, async (req, res) => {
+    try { res.json((await pool.query('SELECT id, nombre, dni, activo FROM caja_personal ORDER BY activo DESC, nombre')).rows); }
+    catch (err) { err500(res, err, 'Error al cargar el personal'); }
+  });
+  app.post('/api/caja/admin/personal', requireCajaAdmin, async (req, res) => {
+    const nombre = String((req.body || {}).nombre || '').trim();
+    const dni = String((req.body || {}).dni || '').replace(/\D/g, '');
+    if (!nombre || dni.length < 6 || dni.length > 9) return res.status(400).json({ error: 'Completá el nombre y el DNI (sin puntos)' });
+    try {
+      await pool.query(`INSERT INTO caja_personal (nombre, dni) VALUES ($1,$2)
+        ON CONFLICT (dni) DO UPDATE SET nombre=EXCLUDED.nombre, activo=true`, [nombre, dni]);
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al guardar'); }
+  });
+  app.put('/api/caja/admin/personal/:id', requireCajaAdmin, async (req, res) => {
+    try { await pool.query('UPDATE caja_personal SET activo=$1 WHERE id=$2', [req.body.activo !== false, req.params.id]); res.json({ ok: true }); }
+    catch (err) { err500(res, err, 'Error al guardar'); }
+  });
+  app.get('/api/caja/admin/fichadas', requireCajaAdmin, async (req, res) => {
+    const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || '')) ? req.query.mes : hoyAR().slice(0, 7);
+    const [a, m] = mes.split('-').map(Number);
+    const sig = `${m === 12 ? a + 1 : a}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}`;
+    const local = LOCALES.includes(req.query.local) ? req.query.local : null;
+    try {
+      const r = await pool.query(`SELECT f.id, f.personal_id, f.local, f.tipo, f.momento, f.origen, f.usuario, f.nota, f.anulada, p.nombre, p.dni
+        FROM caja_fichadas f LEFT JOIN caja_personal p ON p.id=f.personal_id
+        WHERE f.momento >= $1::timestamptz AND f.momento < $2::timestamptz AND ($3::text IS NULL OR f.local=$3)
+        ORDER BY f.momento`, [`${mes}-01T00:00:00-03:00`, `${sig}-01T00:00:00-03:00`, local]);
+      const filas = r.rows.map((f) => ({ ...f, nombre: f.nombre || '(persona borrada)' }));
+      const resumen = resumenHoras(filas);
+      if (req.query.formato === 'csv') {
+        const q = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+        const hora = (d) => new Date(new Date(d).getTime() - 3 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+        const lineas = ['Resumen ' + mes, ['Local', 'Nombre', 'DNI', 'Horas', 'Jornadas', 'Ingresos sin egreso', 'Egresos sin ingreso'].map(q).join(';'),
+          ...resumen.map((x) => [x.local, x.nombre, x.dni, String(x.horas).replace('.', ','), x.jornadas, x.sinEgreso + (x.enCurso ? 1 : 0), x.sinIngreso].map(q).join(';')),
+          '', 'Fichadas', ['Fecha y hora', 'Local', 'Nombre', 'DNI', 'Tipo', 'Origen', 'Anulada', 'Nota'].map(q).join(';'),
+          ...filas.map((f) => [hora(f.momento), f.local, f.nombre, f.dni, f.tipo, f.origen === 'admin' ? 'Cargada por ' + (f.usuario || 'admin') : 'Reloj', f.anulada ? 'Sí' : '', f.nota].map(q).join(';'))];
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="horarios-${mes}${local ? '-' + local : ''}.csv"`);
+        return res.send('\ufeff' + lineas.join('\r\n'));
+      }
+      res.json({ mes, fichadas: filas, resumen });
+    } catch (err) { err500(res, err, 'Error al cargar los horarios'); }
+  });
+  app.post('/api/caja/admin/fichadas', requireCajaAdmin, async (req, res) => {
+    const { personal_id, local, tipo, momento, nota } = req.body || {};
+    const m = momentoAR(momento);
+    if (!LOCALES.includes(local) || !['ingreso', 'egreso'].includes(tipo) || !m || !personal_id) return res.status(400).json({ error: 'Completá persona, local, tipo, día y hora' });
+    try {
+      await pool.query("INSERT INTO caja_fichadas (personal_id, local, tipo, momento, origen, usuario, nota) VALUES ($1,$2,$3,$4,'admin',$5,$6)",
+        [personal_id, local, tipo, m, (quien(req) || {}).nombre || 'Administrador', String(nota || '').trim() || null]);
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al guardar la fichada'); }
+  });
+  app.put('/api/caja/admin/fichadas/:id', requireCajaAdmin, async (req, res) => {
+    const b = req.body || {};
+    try {
+      if (b.momento !== undefined) {
+        const m = momentoAR(b.momento);
+        if (!m) return res.status(400).json({ error: 'Revisá el día y la hora' });
+        await pool.query('UPDATE caja_fichadas SET momento=$1, usuario=$2 WHERE id=$3', [m, (quien(req) || {}).nombre || 'Administrador', req.params.id]);
+      }
+      if (b.anulada !== undefined) await pool.query('UPDATE caja_fichadas SET anulada=$1 WHERE id=$2', [!!b.anulada, req.params.id]);
+      if (b.tipo !== undefined && ['ingreso', 'egreso'].includes(b.tipo)) await pool.query('UPDATE caja_fichadas SET tipo=$1 WHERE id=$2', [b.tipo, req.params.id]);
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al guardar la fichada'); }
   });
 
   // ---------- administración ----------

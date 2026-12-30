@@ -154,22 +154,71 @@ const SECT = { barra: 'Sector 1', cocina: 'Sector 2' };
 const ROLES = { cajero: 'Encargado', mozo: 'Mozo', admin: 'Admin' };
 
 // ---------- vistas ----------
+// pantalla de ingreso: usuarios del local para entrar con un clic (en la PC del local) y reloj del personal (fichado con DNI)
+const ACC = { local: null, usuarios: [], user: '', reloj: null };
+async function cargarAcceso() { try { const d = await api('/acceso'); ACC.local = d.local; ACC.usuarios = d.usuarios || []; } catch (e) { /* sin lista: queda el formulario */ } }
+const horaAR = (d) => new Date(d).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' });
 function vLogin() {
-  return `<div class="dark"><form class="card" style="width:100%;max-width:400px;padding:30px" onsubmit="login(event)">
-    <div><span class="logo" style="color:var(--wine)">vinito</span> <span class="mut">Caja</span></div>
-    <h1 style="margin:0;font-size:20px">Ingresá con tu usuario</h1>
-    <label class="lbl">Local<select class="fld" id="lLocal"><option>Wheelwright</option><option>Pichincha</option></select></label>
-    <label class="lbl">Usuario<input class="fld" id="lUser" autocomplete="username"></label>
-    <label class="lbl">Contraseña<input class="fld" id="lPass" type="password" autocomplete="current-password"></label>
-    <div id="lErr"></div>
-    <button class="btn w big" type="submit">Ingresar</button>
-    <p class="note">Cada local tiene su propio usuario de caja.</p></form></div>`;
+  const conLista = ACC.usuarios.length > 0;
+  return `<div class="dark" style="gap:20px;flex-wrap:wrap;align-items:flex-start;align-content:center">
+    <form class="card" style="width:100%;max-width:440px;padding:28px" onsubmit="login(event)">
+      <div><span class="logo" style="color:var(--wine)">vinito</span> <span class="mut">Caja${ACC.local ? ' · ' + esc(ACC.local) : ''}</span></div>
+      <h1 style="margin:0;font-size:20px">Ingresá con tu usuario</h1>
+      ${ACC.local ? `<input type="hidden" id="lLocal" value="${esc(ACC.local)}">` : `<label class="lbl">Local<select class="fld" id="lLocal"><option>Wheelwright</option><option>Pichincha</option></select></label>`}
+      ${conLista ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px">${ACC.usuarios.map((u) => `<button type="button" class="pill ${ACC.user === u.login ? 'onw' : ''}" style="min-height:60px;border-radius:12px;font-size:15px" onclick="elegirUsuario('${esc(u.login)}')">${esc(u.nombre)}<br><small style="font-weight:500;opacity:.8">${u.rol === 'mozo' ? 'Mozo' : 'Encargado'}</small></button>`).join('')}</div>
+        <input type="hidden" id="lUser" value="${esc(ACC.user)}">`
+      : `<label class="lbl">Usuario<input class="fld" id="lUser" autocomplete="username"></label>`}
+      <label class="lbl">Contraseña<input class="fld" id="lPass" type="password" autocomplete="current-password" ${conLista && !ACC.user ? 'disabled placeholder="Tocá tu usuario"' : ''}></label>
+      <div id="lErr"></div>
+      <button class="btn w big" type="submit" ${conLista && !ACC.user ? 'disabled' : ''}>Ingresar</button>
+      <p class="note">${conLista ? 'Tocá tu usuario y escribí tu contraseña. Para salir, apretá Esc.' : 'Cada local tiene su propio usuario de caja.'}</p></form>
+    <form class="card" style="width:100%;max-width:360px;padding:28px;text-align:center" onsubmit="fichar(event)">
+      <span class="mut" style="font-weight:600">Reloj del personal</span>
+      <b id="relojH" style="font-size:64px;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-1px">${horaAR(Date.now())}</b>
+      <span class="mut" id="relojF" style="text-transform:capitalize">${new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Argentina/Buenos_Aires' })}</span>
+      <label class="lbl" style="text-align:left">Tu DNI, para marcar ingreso o egreso<input class="fld" id="fDni" inputmode="numeric" autocomplete="off" placeholder="Sin puntos" style="font-size:22px;text-align:center;min-height:56px"></label>
+      <button class="btn big" type="submit" style="background:var(--ink)">Marcar</button>
+      <div id="fRes">${vReloj()}</div></form></div>`;
+}
+function vReloj() {
+  const r = ACC.reloj;
+  return !r ? '' : r.error ? `<div class="alert bad" role="alert">${esc(r.error)}</div>`
+    : `<div class="alert" role="status" style="background:${r.tipo === 'ingreso' ? 'var(--okL)' : 'var(--wineL)'};color:var(--ink);border:1.5px solid ${r.tipo === 'ingreso' ? 'var(--ok)' : 'var(--wine)'};font-size:16px">
+      ${r.tipo === 'ingreso' ? 'Ingreso' : 'Egreso'} registrado · <b>${esc(r.nombre)}</b> · ${horaAR(r.momento)}${r.horas != null ? ` · ${String(r.horas).replace('.', ',')} h` : ''}
+      ${r.repetida ? '<br><small>Ya estaba registrado hace un momento.</small>' : ''}${r.olvido ? '<br><small>El último ingreso no tenía egreso: avisale al encargado.</small>' : ''}</div>`;
+}
+function elegirUsuario(login) {
+  ACC.user = login; render();
+  const p = $('#lPass'); if (p) p.focus();
 }
 async function login(e) {
   e.preventDefault();
-  try { await api('/login', { body: { local: $('#lLocal').value, login: $('#lUser').value, password: $('#lPass').value } }); await cargar(); }
-  catch (err) { $('#lErr').innerHTML = `<div class="alert bad" role="alert">${esc(err.message)}</div>`; }
+  try { await api('/login', { body: { local: $('#lLocal').value, login: $('#lUser').value, password: $('#lPass').value } }); ACC.user = ''; ACC.reloj = null; await cargar(); }
+  catch (err) { $('#lErr').innerHTML = `<div class="alert bad" role="alert">${esc(err.message)}</div>`; const p = $('#lPass'); if (p) { p.value = ''; p.focus(); } }
 }
+let relojTo;
+async function fichar(e) {
+  e.preventDefault();
+  const i = $('#fDni'), dni = i.value.replace(/\D/g, '');
+  if (!dni) { i.focus(); return; }
+  try { ACC.reloj = await api('/fichar', { body: { dni, local: $('#lLocal').value } }); }
+  catch (err) { ACC.reloj = { error: err.message }; }
+  // se muestra el resultado sin borrar lo que se esté escribiendo en el ingreso
+  i.value = '';
+  $('#fRes').innerHTML = vReloj();
+  clearTimeout(relojTo); relojTo = setTimeout(() => { ACC.reloj = null; const f = $('#fRes'); if (f) f.innerHTML = ''; }, 8000);
+}
+setInterval(() => {
+  const h = $('#relojH'); if (h) h.textContent = horaAR(Date.now());
+}, 1000);
+// Esc en la PC de mozos: cierra lo que esté abierto y, si no hay nada, sale para que entre el próximo mozo
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !S || !esMozo()) return;
+  const abierto = U.notaIdx != null || U.anularIdx != null || U.mover || U.nuevaMesa || U.pago || U.cierre;
+  if (abierto) { U.notaIdx = null; U.anularIdx = null; U.mover = false; U.nuevaMesa = false; U.pago = null; U.cierre = null; render(); return; }
+  e.preventDefault();
+  salir();
+});
 function vEspera() {
   return `<div class="dark"><div class="card" style="width:100%;max-width:420px;padding:30px;gap:14px">
     <span class="mut">Hola, ${esc(S.usuario.nombre)} · Vinito ${esc(S.local)}</span>
@@ -219,7 +268,7 @@ function vSyncBase(st) {
   return y.pendientes > 20 ? `<span style="${st}background:#2E2A29;color:#D9D2CB">Subiendo ${y.pendientes}…</span>` : '';
 }
 function ir(v) { U.vista = v; if (v === 'config') cargarAdmin(); render(); }
-async function salir() { await api('/logout', { body: {} }).catch(() => {}); S = null; render(); }
+async function salir() { await api('/logout', { body: {} }).catch(() => {}); S = null; ACC.user = ''; ACC.reloj = null; await cargarAcceso(); render(); }
 
 function vSalon() {
   const sectores = ordenSectores();
@@ -520,7 +569,7 @@ async function cargarAdmin() { try { U.admin = await api('/admin/config'); } cat
 function vConfig() {
   const A = U.admin;
   if (!A) return '<div class="wrap"><p class="note">Cargando…</p></div>';
-  const tabs = [['reportes', 'Reportes de cierre'], ['productos', 'Productos de cocina y barra'], ['vinos', 'Vinos'], ['usuarios', 'Usuarios de caja'], ['general', 'Caja, turnos y mails']];
+  const tabs = [['reportes', 'Reportes de cierre'], ['productos', 'Productos de cocina y barra'], ['vinos', 'Vinos'], ['usuarios', 'Usuarios de caja'], ['personal', 'Personal y horarios'], ['general', 'Caja, turnos y mails']];
   let body = '';
   if (U.adminTab === 'reportes') {
     const R = U.reportes;
@@ -572,6 +621,8 @@ function vConfig() {
         <label class="lbl">Contraseña<input class="fld" id="uP" type="password" autocomplete="new-password"></label>
         <button class="btn" onclick="guardarUsuario()">Guardar usuario</button></div>
       <p class="note">Si el usuario ya existe en ese local, se le cambia la contraseña.</p></section>`;
+  } else if (U.adminTab === 'personal') {
+    body = vPersonal(A);
   } else {
     const c = A.config;
     body = `<section class="card" style="max-width:720px"><h2 class="h2">Caja, turnos y mails</h2>
@@ -609,6 +660,56 @@ async function volverNube(l) {
   if (!confirm(`¿Pasar la caja de ${l} a la nube? Usalo solo si la PC del local no funciona: desde ese momento se opera desde acá.`)) return;
   try { await api('/admin/config', { method: 'PUT', body: { modo_local: (A.config.modo_local || []).filter((x) => x !== l) } }); toast(l + ' vuelve a funcionar desde la nube'); await cargarAdmin(); await cargar(); } catch (e) { toast(e.message); }
 }
+// ---------- personal y horarios (reloj con DNI) ----------
+const H = { mes: new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 7), local: '', personal: null, datos: null, edit: null };
+async function cargarHorarios() {
+  try {
+    const [p, d] = await Promise.all([api('/admin/personal'), api(`/admin/fichadas?mes=${H.mes}${H.local ? '&local=' + encodeURIComponent(H.local) : ''}`)]);
+    H.personal = p; H.datos = d;
+  } catch (e) { toast(e.message); H.personal = H.personal || []; H.datos = H.datos || { resumen: [], fichadas: [] }; }
+  render();
+}
+const fechaHoraAR = (d) => new Date(new Date(d).getTime() - 3 * 3600000).toISOString().slice(0, 16);   // para los campos de día y hora
+const horasTxt = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
+function vPersonal(A) {
+  if (!H.personal || !H.datos) { setTimeout(cargarHorarios, 0); return '<section class="card"><p class="note">Cargando…</p></section>'; }
+  const d = H.datos;
+  const csv = `${API}/admin/fichadas?mes=${H.mes}${H.local ? '&local=' + encodeURIComponent(H.local) : ''}&formato=csv`;
+  return `<section class="card"><h2 class="h2">Horarios del mes</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">
+      <label class="lbl">Mes<input class="fld" type="month" value="${H.mes}" onchange="H.mes=this.value;H.datos=null;cargarHorarios()"></label>
+      <label class="lbl">Local<select class="fld" onchange="H.local=this.value;H.datos=null;cargarHorarios()"><option value="">Los dos</option>${A.locales.map((l) => `<option ${H.local === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <a class="btn2" style="display:inline-flex;align-items:center;min-height:44px;text-decoration:none;color:var(--ink)" href="${csv}">Descargar planilla (Excel)</a></div>
+    <table class="t"><thead><tr><th>Nombre</th><th>Local</th><th>Horas</th><th>Jornadas</th><th>A revisar</th></tr></thead><tbody>
+    ${d.resumen.length ? d.resumen.map((r) => { const rev = [r.enCurso ? 'trabajando ahora' : '', r.sinEgreso ? `${r.sinEgreso} ingreso${r.sinEgreso > 1 ? 's' : ''} sin egreso` : '', r.sinIngreso ? `${r.sinIngreso} egreso${r.sinIngreso > 1 ? 's' : ''} sin ingreso` : ''].filter(Boolean).join(' · ');
+      return `<tr><td><b>${esc(r.nombre)}</b></td><td>${esc(r.local)}</td><td><b>${horasTxt(r.horas)}</b></td><td>${r.jornadas}</td><td style="color:${r.sinEgreso || r.sinIngreso ? 'var(--bad)' : 'var(--mut)'}">${esc(rev || '—')}</td></tr>`; }).join('') : '<tr><td colspan="5" class="mut">Sin fichadas en este mes.</td></tr>'}</tbody></table>
+    <p class="note" style="margin:0">Cada ingreso se cierra con el egreso siguiente. Si alguien se olvidó de marcar, agregá la fichada que falta abajo o corregí la hora.</p></section>
+  <section class="card"><h2 class="h2">Fichadas</h2>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-items:end;background:var(--bg);padding:12px;border-radius:12px">
+      <label class="lbl">Persona<select class="fld" id="hfP">${H.personal.filter((p) => p.activo).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</select></label>
+      <label class="lbl">Local<select class="fld" id="hfL">${A.locales.map((l) => `<option ${H.local === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="lbl">Tipo<select class="fld" id="hfT"><option value="ingreso">Ingreso</option><option value="egreso">Egreso</option></select></label>
+      <label class="lbl">Día y hora<input class="fld" id="hfM" type="datetime-local" value="${fechaHoraAR(Date.now())}"></label>
+      <button class="btn" onclick="agregarFichada()">Agregar fichada</button></div>
+    <div data-scroll="fich" style="max-height:420px;overflow:auto"><table class="t"><thead><tr><th>Día y hora</th><th>Nombre</th><th>Local</th><th>Tipo</th><th>Origen</th><th></th></tr></thead><tbody>
+    ${d.fichadas.slice().reverse().map((f) => `<tr style="${f.anulada ? 'opacity:.45;text-decoration:line-through' : ''}">
+      <td>${H.edit === f.id ? `<input class="fld" id="hfE" type="datetime-local" value="${fechaHoraAR(f.momento)}" style="min-width:190px">` : new Date(f.momento).toLocaleString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' })}</td>
+      <td><b>${esc(f.nombre)}</b></td><td>${esc(f.local)}</td><td>${f.tipo === 'ingreso' ? 'Ingreso' : 'Egreso'}</td><td class="mut" style="font-size:12px">${f.origen === 'admin' ? 'Cargada por ' + esc(f.usuario || 'admin') : 'Reloj'}</td>
+      <td style="white-space:nowrap">${H.edit === f.id ? `<button class="btn2" onclick="guardarFichada(${f.id})">Guardar</button> <button class="btn2" onclick="H.edit=null;render()">×</button>`
+        : `<button class="btn2" onclick="H.edit=${f.id};render()">Corregir hora</button> <button class="btn2" onclick="editarFichada(${f.id},{anulada:${!f.anulada}})">${f.anulada ? 'Recuperar' : 'Anular'}</button>`}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin fichadas en este mes.</td></tr>'}</tbody></table></div></section>
+  <section class="card"><h2 class="h2">Personal</h2>
+    <p class="note" style="margin:0">Cada persona ficha su ingreso y su egreso con el DNI en la pantalla de ingreso de la caja, en cualquiera de los dos locales.</p>
+    <table class="t"><thead><tr><th>Nombre</th><th>DNI</th><th>Estado</th></tr></thead><tbody>
+    ${H.personal.map((p) => `<tr><td><b>${esc(p.nombre)}</b></td><td>${esc(p.dni)}</td><td><button class="btn2" onclick="act(()=>api('/admin/personal/${p.id}',{method:'PUT',body:{activo:${!p.activo}}})).then(()=>{H.personal=null;cargarHorarios()})">${p.activo ? 'Activo' : 'Dado de baja'}</button></td></tr>`).join('') || '<tr><td colspan="3" class="mut">Todavía no hay personal cargado.</td></tr>'}</tbody></table>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;align-items:end;background:var(--bg);padding:12px;border-radius:12px">
+      <label class="lbl">Nombre y apellido<input class="fld" id="peN"></label><label class="lbl">DNI (sin puntos)<input class="fld" id="peD" inputmode="numeric"></label>
+      <button class="btn" onclick="guardarPersona()">Agregar persona</button></div>
+    <p class="note" style="margin:0">Si el DNI ya está cargado, se le actualiza el nombre y vuelve a quedar activo.</p></section>`;
+}
+async function guardarPersona() { try { await api('/admin/personal', { body: { nombre: $('#peN').value, dni: $('#peD').value } }); toast('Persona guardada'); H.personal = null; await cargarHorarios(); } catch (e) { toast(e.message); } }
+async function agregarFichada() { try { await api('/admin/fichadas', { body: { personal_id: Number($('#hfP').value), local: $('#hfL').value, tipo: $('#hfT').value, momento: $('#hfM').value } }); toast('Fichada agregada'); await cargarHorarios(); } catch (e) { toast(e.message); } }
+async function editarFichada(id, body) { try { await api('/admin/fichadas/' + id, { method: 'PUT', body }); H.edit = null; await cargarHorarios(); } catch (e) { toast(e.message); } }
+function guardarFichada(id) { return editarFichada(id, { momento: $('#hfE').value }); }
 async function guardarGeneral() {
   const lista = (v) => v.split(',').map((x) => x.trim()).filter(Boolean);
   try { await api('/admin/config', { method: 'PUT', body: { comision_tarjeta: num($('#gCom').value), cambio_sugerido: num($('#gCam').value), emails_cierre: lista($('#gMails').value), socios: lista($('#gSoc').value), mozos: lista($('#gMoz').value), servicio_mesa: { monto: num($('#gSrv').value), franjas: [...new Set([...document.querySelectorAll('.gSrvF:checked')].map((x) => x.value))] } } }); toast('Configuración guardada'); await cargarAdmin(); } catch (e) { toast(e.message); }
@@ -634,7 +735,9 @@ function renderSinScroll(app) {
 // modo táctil: se recuerda en cada PC; arranca solo si la pantalla es táctil
 function tactil(on) { document.body.classList.toggle('tactil', on); try { localStorage.setItem('cajaTactil', on ? '1' : '0'); } catch (e) {} render(); }
 (function () { let v = null; try { v = localStorage.getItem('cajaTactil'); } catch (e) {} document.body.classList.toggle('tactil', v ? v === '1' : matchMedia('(pointer: coarse)').matches); })();
-cargar();
+cargarAcceso().then(cargar);
+// la lista de usuarios del local se pone al día sola mientras la pantalla de ingreso está quieta
+setInterval(() => { if (!S && !ACC.user && document.activeElement.tagName !== 'INPUT') cargarAcceso().then(() => { if (!S && !ACC.user && document.activeElement.tagName !== 'INPUT') render(); }); }, 60000);
 setInterval(() => { if (S && U.vista !== 'config' && !U.pago && !U.cierre && U.notaIdx == null && U.anularIdx == null && document.activeElement.tagName !== 'INPUT') cargar(); }, 15000);
 </script>
 </body>
