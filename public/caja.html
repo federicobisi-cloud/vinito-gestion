@@ -154,13 +154,13 @@ const SECT = { barra: 'Sector 1', cocina: 'Sector 2' };
 const ROLES = { cajero: 'Encargado', mozo: 'Mozo', admin: 'Admin' };
 
 // ---------- vistas ----------
-// pantalla de ingreso: usuarios del local para entrar con un clic (en la PC del local) y reloj del personal (fichado con DNI)
-const ACC = { local: null, usuarios: [], user: '', reloj: null };
+// pantalla de ingreso: usuarios del local para entrar con un clic (en la PC del local); el reloj del personal está en /reloj
+const ACC = { local: null, usuarios: [], user: '' };
 async function cargarAcceso() { try { const d = await api('/acceso'); ACC.local = d.local; ACC.usuarios = d.usuarios || []; } catch (e) { /* sin lista: queda el formulario */ } }
 const horaAR = (d) => new Date(d).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' });
 function vLogin() {
   const conLista = ACC.usuarios.length > 0;
-  return `<div class="dark" style="gap:20px;flex-wrap:wrap;align-items:flex-start;align-content:center">
+  return `<div class="dark">
     <form class="card" style="width:100%;max-width:440px;padding:28px" onsubmit="login(event)">
       <div><span class="logo" style="color:var(--wine)">vinito</span> <span class="mut">Caja${ACC.local ? ' · ' + esc(ACC.local) : ''}</span></div>
       <h1 style="margin:0;font-size:20px">Ingresá con tu usuario</h1>
@@ -173,20 +173,7 @@ function vLogin() {
       <div id="lErr"></div>
       <button class="btn w big" type="submit" ${conLista && !ACC.user ? 'disabled' : ''}>Ingresar</button>
       <p class="note">${conLista ? 'Tocá tu usuario y escribí tu PIN o contraseña. Para salir, apretá Esc.' : 'Cada local tiene su propio usuario de caja.'}</p></form>
-    <form class="card" style="width:100%;max-width:360px;padding:28px;text-align:center" onsubmit="fichar(event)">
-      <span class="mut" style="font-weight:600">Reloj del personal</span>
-      <b id="relojH" style="font-size:64px;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-1px">${horaAR(Date.now())}</b>
-      <span class="mut" id="relojF" style="text-transform:capitalize">${new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Argentina/Buenos_Aires' })}</span>
-      <label class="lbl" style="text-align:left">Tu DNI, para marcar ingreso o egreso<input class="fld" id="fDni" inputmode="numeric" autocomplete="off" placeholder="Sin puntos" style="font-size:22px;text-align:center;min-height:56px"></label>
-      <button class="btn big" type="submit" style="background:var(--ink)">Marcar</button>
-      <div id="fRes">${vReloj()}</div></form></div>`;
-}
-function vReloj() {
-  const r = ACC.reloj;
-  return !r ? '' : r.error ? `<div class="alert bad" role="alert">${esc(r.error)}</div>`
-    : `<div class="alert" role="status" style="background:${r.tipo === 'ingreso' ? 'var(--okL)' : 'var(--wineL)'};color:var(--ink);border:1.5px solid ${r.tipo === 'ingreso' ? 'var(--ok)' : 'var(--wine)'};font-size:16px">
-      ${r.tipo === 'ingreso' ? 'Ingreso' : 'Egreso'} registrado · <b>${esc(r.nombre)}</b> · ${horaAR(r.momento)}${r.horas != null ? ` · ${String(r.horas).replace('.', ',')} h` : ''}
-      ${r.repetida ? '<br><small>Ya estaba registrado hace un momento.</small>' : ''}${r.olvido ? '<br><small>El último ingreso no tenía egreso: avisale al encargado.</small>' : ''}</div>`;
+    </div>`;
 }
 function elegirUsuario(login) {
   ACC.user = login; render();
@@ -197,24 +184,9 @@ async function login(e) {
   if (e) e.preventDefault();
   if (entrando) return;
   entrando = true; setTimeout(() => { entrando = false; }, 800);
-  try { await api('/login', { body: { local: $('#lLocal').value, login: $('#lUser').value, password: $('#lPass').value } }); ACC.user = ''; ACC.reloj = null; await cargar(); }
+  try { await api('/login', { body: { local: $('#lLocal').value, login: $('#lUser').value, password: $('#lPass').value } }); ACC.user = ''; await cargar(); }
   catch (err) { $('#lErr').innerHTML = `<div class="alert bad" role="alert">${esc(err.message)}</div>`; const p = $('#lPass'); if (p) { p.value = ''; p.focus(); } }
 }
-let relojTo;
-async function fichar(e) {
-  e.preventDefault();
-  const i = $('#fDni'), dni = i.value.replace(/\D/g, '');
-  if (!dni) { i.focus(); return; }
-  try { ACC.reloj = await api('/fichar', { body: { dni, local: $('#lLocal').value } }); }
-  catch (err) { ACC.reloj = { error: err.message }; }
-  // se muestra el resultado sin borrar lo que se esté escribiendo en el ingreso
-  i.value = '';
-  $('#fRes').innerHTML = vReloj();
-  clearTimeout(relojTo); relojTo = setTimeout(() => { ACC.reloj = null; const f = $('#fRes'); if (f) f.innerHTML = ''; }, 8000);
-}
-setInterval(() => {
-  const h = $('#relojH'); if (h) h.textContent = horaAR(Date.now());
-}, 1000);
 // Esc en la PC de mozos: cierra lo que esté abierto y, si no hay nada, sale para que entre el próximo mozo
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !S || !esMozo()) return;
@@ -272,7 +244,7 @@ function vSyncBase(st) {
   return y.pendientes > 20 ? `<span style="${st}background:#2E2A29;color:#D9D2CB">Subiendo ${y.pendientes}…</span>` : '';
 }
 function ir(v) { U.vista = v; if (v === 'config') cargarAdmin(); render(); }
-async function salir() { await api('/logout', { body: {} }).catch(() => {}); S = null; ACC.user = ''; ACC.reloj = null; await cargarAcceso(); render(); }
+async function salir() { await api('/logout', { body: {} }).catch(() => {}); S = null; ACC.user = ''; await cargarAcceso(); render(); }
 
 function vSalon() {
   const sectores = ordenSectores();

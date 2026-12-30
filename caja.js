@@ -995,7 +995,10 @@ module.exports = function montarCaja(app, pool, h) {
     await listo;
     if (!MODO_LOCAL) return res.json({ local: null, usuarios: [] });
     try {
-      const r = await pool.query("SELECT nombre, login, rol FROM caja_usuarios WHERE local=$1 AND activo AND rol <> 'admin' ORDER BY (rol = 'mozo'), nombre", [MODO_LOCAL]);
+      // en la PC principal (la misma máquina del servidor) aparecen todos; en la PC de mozos, solo los mozos
+      const ip = String(req.socket.remoteAddress || '');
+      const principal = ip === '::1' || ip === '127.0.0.1' || ip === '::ffff:127.0.0.1';
+      const r = await pool.query(`SELECT nombre, login, rol FROM caja_usuarios WHERE local=$1 AND activo AND rol <> 'admin' ${principal ? '' : "AND rol = 'mozo'"} ORDER BY (rol = 'mozo'), nombre`, [MODO_LOCAL]);
       res.json({ local: MODO_LOCAL, usuarios: r.rows });
     } catch (err) { err500(res, err, 'Error al cargar los usuarios'); }
   });
@@ -1288,6 +1291,7 @@ module.exports = function montarCaja(app, pool, h) {
 
   // ---------- página ----------
   app.get(['/caja', '/caja/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'caja.html')));
+  app.get(['/reloj', '/reloj/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'reloj.html')));
 
   // carta del QR (vinitorosario.com/carta y /wheelwright/carta): qué vinos tienen stock en cada local.
   // Público, sin costos ni cantidades: solo disponible sí/no. Si el local no tiene activado "la carta sigue el stock",

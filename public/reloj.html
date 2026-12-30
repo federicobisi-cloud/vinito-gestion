@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reloj del personal · Vinito</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#1E1A1A;color:#1E1A1A;display:flex;align-items:center;justify-content:center;padding:24px}
+.card{background:#fff;border-radius:18px;padding:36px;width:100%;max-width:480px;display:flex;flex-direction:column;gap:16px;text-align:center}
+.logo{font-weight:700;color:#7A1F35;font-size:22px}
+.mut{color:#5F5753}
+#hora{font-size:88px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-2px}
+#fecha{text-transform:capitalize}
+label{display:flex;flex-direction:column;gap:8px;font-size:14px;font-weight:600;color:#5F5753;text-align:left}
+input{min-height:64px;border:1.5px solid #DDD5CC;border-radius:12px;font-size:28px;text-align:center;width:100%;color:#1E1A1A}
+input:focus{outline:3px solid #7A1F35;outline-offset:1px}
+button{min-height:60px;border:0;border-radius:12px;background:#1E1A1A;color:#fff;font-size:18px;font-weight:600;cursor:pointer}
+select{min-height:44px;border:1px solid #DDD5CC;border-radius:10px;padding:0 12px;font-size:15px}
+.res{font-size:18px;font-weight:600;padding:16px;border-radius:12px;line-height:1.4}
+.ok{background:#E6EBDD;border:1.5px solid #3D4A22}
+.eg{background:#F3E4E7;border:1.5px solid #7A1F35}
+.bad{background:#F3E4E7;border:1.5px solid #7A1F35;color:#5A1526}
+small{font-weight:500}
+</style>
+</head>
+<body>
+<form class="card" id="f" autocomplete="off">
+  <div><span class="logo">vinito</span> <span class="mut" id="loc">· Reloj del personal</span></div>
+  <div id="hora">--:--</div>
+  <div class="mut" id="fecha"></div>
+  <div id="selLocal" hidden><label>Local<select id="local"><option>Wheelwright</option><option>Pichincha</option></select></label></div>
+  <label>Tu DNI, para marcar ingreso o egreso<input id="dni" inputmode="numeric" placeholder="Sin puntos" autofocus></label>
+  <button type="submit">Marcar</button>
+  <div id="res" role="status"></div>
+</form>
+<script>
+const API = (location.pathname.startsWith('/administracion') ? '/administracion' : '') + '/api/caja';
+const TZ = 'America/Argentina/Buenos_Aires';
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const horaAR = (d) => new Date(d).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: TZ });
+function tic() {
+  document.getElementById('hora').textContent = horaAR(Date.now());
+  document.getElementById('fecha').textContent = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ });
+}
+tic(); setInterval(tic, 1000);
+
+// en la PC del local, el local lo sabe el servidor; desde la nube hay que elegirlo
+fetch(API + '/acceso').then((r) => r.json()).then((d) => {
+  if (d.local) document.getElementById('loc').textContent = '· Reloj del personal · ' + d.local;
+  else document.getElementById('selLocal').hidden = false;
+}).catch(() => {});
+
+const dni = document.getElementById('dni');
+// el cursor siempre queda en el DNI
+setInterval(() => { if (document.activeElement !== dni && document.activeElement.tagName !== 'SELECT') dni.focus(); }, 1500);
+
+let limpiar;
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const v = dni.value.replace(/\D/g, '');
+  if (!v) { dni.focus(); return; }
+  const res = document.getElementById('res');
+  let html;
+  try {
+    const r = await fetch(API + '/fichar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dni: v, local: document.getElementById('local').value }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'No se pudo marcar');
+    html = `<div class="res ${d.tipo === 'ingreso' ? 'ok' : 'eg'}">${d.tipo === 'ingreso' ? 'Ingreso' : 'Egreso'} registrado<br><b>${esc(d.nombre)}</b> · ${horaAR(d.momento)}${d.horas != null ? ` · ${String(d.horas).replace('.', ',')} h` : ''}
+      ${d.repetida ? '<br><small>Ya estaba registrado hace un momento.</small>' : ''}${d.olvido ? '<br><small>El último ingreso no tenía egreso: avisale al encargado.</small>' : ''}</div>`;
+  } catch (err) {
+    html = `<div class="res bad" role="alert">${esc(err.message === 'Failed to fetch' ? 'Sin conexión con la caja del local' : err.message)}</div>`;
+  }
+  dni.value = '';
+  res.innerHTML = html;
+  dni.focus();
+  clearTimeout(limpiar); limpiar = setTimeout(() => { res.innerHTML = ''; }, 8000);
+});
+</script>
+</body>
+</html>
