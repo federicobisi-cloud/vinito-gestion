@@ -324,6 +324,8 @@ module.exports = function montarCaja(app, pool, h) {
     });
   }
 
+  // mozos asignables por local (antes era una sola lista, que era la de Wheelwright)
+  const mozosDe = (cfg, local) => { const m = cfg.mozos; return Array.isArray(m) ? (local === 'Wheelwright' ? m : []) : ((m || {})[local] || []); };
   // en el servidor del local: la PC principal es la misma máquina del servidor
   const esPrincipal = (req) => ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(String(req.socket.remoteAddress || ''));
   const fallasLogin = new Map();   // intentos fallidos por usuario (el PIN de los mozos es corto)
@@ -470,11 +472,15 @@ module.exports = function montarCaja(app, pool, h) {
       // empleados (para cargar su consumo a costo): los mismos que fichan con el DNI
       const personal = (await pool.query('SELECT id, nombre FROM caja_personal WHERE activo ORDER BY nombre').catch(() => ({ rows: [] }))).rows;
       const bebidas = await idsBebida(pool);
+      // mozos del local: los de Configuración más los usuarios mozo con nombre propio (no los usuarios compartidos tipo "Mozos ...")
+      const usMozo = (await pool.query("SELECT nombre FROM caja_usuarios WHERE local=$1 AND rol='mozo' AND activo ORDER BY nombre", [local])).rows
+        .map((u) => u.nombre).filter((nm) => !/^mozos?(\s|$)/i.test(nm));
+      const mozosLocal = [...new Set([...mozosDe(cfg, local), ...usMozo])];
       res.json({
         usuario: req.caja, local, medios: MEDIOS, mediosCupon: MEDIOS_CUPON, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
         sync: h.syncEstado ? h.syncEstado() : null, impresion: await estadoImpresion(local), soloLectura: !MODO_LOCAL && (cfg.modo_local || []).includes(local),
         puedeNC: req.caja.rol !== 'mozo' && (!MODO_LOCAL || esPrincipal(req)),
-        turnos: (cfg.turnos || {})[local] || [], socios: cfg.socios || [], personal, mozos: cfg.mozos || [], cambioSugerido: num(cfg.cambio_sugerido), servicioUnit: srvUnit,
+        turnos: (cfg.turnos || {})[local] || [], socios: cfg.socios || [], personal, mozos: mozosLocal, cambioSugerido: num(cfg.cambio_sugerido), servicioUnit: srvUnit,
         turno: turno && { id: turno.id, numero: turno.numero, franja: turno.franja, abierto_por: turno.abierto_por, abierto_at: turno.abierto_at, cambio_inicial: num(turno.cambio_inicial) },
         ultimoCierre: ultimo.rows[0] ? { numero: ultimo.rows[0].numero, franja: ultimo.rows[0].franja, por: ultimo.rows[0].cerrado_por, cambio: num(ultimo.rows[0].cambio_deja) } : null,
         mesas: mesas.rows.map((m) => ({ ...m, x: num(m.x), y: num(m.y), w: num(m.w), h: num(m.h) })),
@@ -1183,6 +1189,7 @@ module.exports = function montarCaja(app, pool, h) {
         if (!permitidas.includes(k)) continue;
         if (k === 'carta_sigue_stock' && (!Array.isArray(v) || v.some((x) => !LOCALES.includes(x)))) return res.status(400).json({ error: 'Local inválido' });
         if (k === 'modo_local' && (!Array.isArray(v) || v.some((x) => !LOCALES.includes(x)))) return res.status(400).json({ error: 'Local inválido' });
+        if (k === 'mozos' && (typeof v !== 'object' || Array.isArray(v) || !v || Object.entries(v).some(([l, x]) => !LOCALES.includes(l) || !Array.isArray(x)))) return res.status(400).json({ error: 'Revisá los mozos' });
         if (k === 'emails_cierre' && (!Array.isArray(v) || v.some((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)))) return res.status(400).json({ error: 'Revisá los mails' });
         await pool.query('INSERT INTO caja_config (clave, valor) VALUES ($1,$2) ON CONFLICT (clave) DO UPDATE SET valor=EXCLUDED.valor', [k, JSON.stringify(v)]);
       }

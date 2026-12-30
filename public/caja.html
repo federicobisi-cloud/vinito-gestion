@@ -624,7 +624,8 @@ function vConfig() {
       <label class="lbl">Servicio de mesa por comensal<input class="fld" id="gSrv" value="${esc((c.servicio_mesa || {}).monto || 0)}"></label>
       <label class="lbl">Mails que reciben el reporte de cierre (separados por coma)<input class="fld" id="gMails" value="${esc((c.emails_cierre || []).join(', '))}"></label>
       <label class="lbl">Socios (separados por coma)<input class="fld" id="gSoc" value="${esc((c.socios || []).join(', '))}"></label>
-      <label class="lbl">Mozos que se pueden asignar a las mesas (separados por coma)<input class="fld" id="gMoz" value="${esc((c.mozos || []).join(', '))}"></label>
+      ${A.locales.map((l) => `<label class="lbl">Mozos de ${l} para asignar a las mesas (separados por coma)<input class="fld gMoz" data-local="${l}" value="${esc((Array.isArray(c.mozos) ? (l === 'Wheelwright' ? c.mozos : []) : ((c.mozos || {})[l] || [])).join(', '))}"></label>`).join('')}
+      <p class="note" style="margin:0">También aparecen solos los usuarios mozo de cada local que tienen nombre propio (por ejemplo Facundo o Victoria).</p>
       <div><b style="font-size:13px" class="mut">Turnos</b>${A.locales.map((l) => ((c.turnos || {})[l] || []).map((t) => `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px;margin-top:6px"><span class="mut" style="width:96px;font-size:12px">${l}</span><b style="flex:1">${esc(t.nombre)}</b><span class="mut" style="font-size:12px">${esc(t.horario)}</span><span style="font-size:12px">${t.pasa_mesas ? 'Puede pasar mesas' : 'Cierra con todo cobrado'}</span><label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" class="gSrvF" value="${esc(t.nombre)}" ${((c.servicio_mesa || {}).franjas || []).includes(t.nombre) ? 'checked' : ''}> Cobra servicio</label></div>`).join('')).join('')}</div>
       <div><button class="btn" onclick="guardarGeneral()">Guardar</button></div></section>
     <section class="card" style="max-width:720px;gap:10px"><h2 class="h2">Servidor en el local</h2>
@@ -705,7 +706,7 @@ async function editarFichada(id, body) { try { await api('/admin/fichadas/' + id
 function guardarFichada(id) { return editarFichada(id, { momento: $('#hfE').value }); }
 async function guardarGeneral() {
   const lista = (v) => v.split(',').map((x) => x.trim()).filter(Boolean);
-  try { await api('/admin/config', { method: 'PUT', body: { comision_tarjeta: num($('#gCom').value), cambio_sugerido: num($('#gCam').value), emails_cierre: lista($('#gMails').value), socios: lista($('#gSoc').value), mozos: lista($('#gMoz').value), servicio_mesa: { monto: num($('#gSrv').value), franjas: [...new Set([...document.querySelectorAll('.gSrvF:checked')].map((x) => x.value))] } } }); toast('Configuración guardada'); await cargarAdmin(); } catch (e) { toast(e.message); }
+  try { await api('/admin/config', { method: 'PUT', body: { comision_tarjeta: num($('#gCom').value), cambio_sugerido: num($('#gCam').value), emails_cierre: lista($('#gMails').value), socios: lista($('#gSoc').value), mozos: Object.fromEntries([...document.querySelectorAll('.gMoz')].map((i) => [i.dataset.local, lista(i.value)])), servicio_mesa: { monto: num($('#gSrv').value), franjas: [...new Set([...document.querySelectorAll('.gSrvF:checked')].map((x) => x.value))] } } }); toast('Configuración guardada'); await cargarAdmin(); } catch (e) { toast(e.message); }
 }
 
 // ---------- render ----------
