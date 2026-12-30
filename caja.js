@@ -319,6 +319,8 @@ module.exports = function montarCaja(app, pool, h) {
     });
   }
 
+  // en el servidor del local: la PC principal es la misma máquina del servidor
+  const esPrincipal = (req) => ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(String(req.socket.remoteAddress || ''));
   const fallasLogin = new Map();   // intentos fallidos por usuario (el PIN de los mozos es corto)
   app.post('/api/caja/login', async (req, res) => {
     await listo;
@@ -333,6 +335,8 @@ module.exports = function montarCaja(app, pool, h) {
       const u = r.rows[0];
       if (!u || !checkPass(password, u.pass_hash)) { fallas.push(Date.now()); fallasLogin.set(clave, fallas); return res.status(401).json({ error: u && u.rol === 'mozo' ? 'PIN incorrecto' : 'Usuario o contraseña incorrectos para este local' }); }
       fallasLogin.delete(clave);
+      // en la PC principal del local entra solo el encargado (los mozos usan su PC)
+      if (MODO_LOCAL && esPrincipal(req) && u.rol === 'mozo') return res.status(403).json({ error: 'En la caja principal entra solo el encargado. Los mozos usan la PC de mozos.' });
       // cada local se opera solo desde sus PCs: si el local tiene su servidor, en la nube solo entra el admin
       if (!MODO_LOCAL && u.rol !== 'admin' && ((await config()).modo_local || []).includes(local)) return res.status(403).json({ error: `La caja de ${local} se abre solo desde las PCs de ${local}` });
       req.session.caja = { id: u.id, nombre: u.nombre, local: u.local, rol: u.rol };
@@ -995,10 +999,8 @@ module.exports = function montarCaja(app, pool, h) {
     await listo;
     if (!MODO_LOCAL) return res.json({ local: null, usuarios: [] });
     try {
-      // en la PC principal (la misma máquina del servidor) aparecen todos; en la PC de mozos, solo los mozos
-      const ip = String(req.socket.remoteAddress || '');
-      const principal = ip === '::1' || ip === '127.0.0.1' || ip === '::ffff:127.0.0.1';
-      const r = await pool.query(`SELECT nombre, login, rol FROM caja_usuarios WHERE local=$1 AND activo AND rol <> 'admin' ${principal ? '' : "AND rol = 'mozo'"} ORDER BY (rol = 'mozo'), nombre`, [MODO_LOCAL]);
+      // en la PC principal (la misma máquina del servidor) solo el encargado; en la PC de mozos, solo los mozos
+      const r = await pool.query(`SELECT nombre, login, rol FROM caja_usuarios WHERE local=$1 AND activo AND rol ${esPrincipal(req) ? "= 'cajero'" : "= 'mozo'"} ORDER BY nombre`, [MODO_LOCAL]);
       res.json({ local: MODO_LOCAL, usuarios: r.rows });
     } catch (err) { err500(res, err, 'Error al cargar los usuarios'); }
   });
