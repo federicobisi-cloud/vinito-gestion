@@ -102,7 +102,8 @@ Ok 'Sistema instalado en C:\vinito-local\app'
 # ---------- 3. Configuración ----------
 Paso 'Configuración'
 $envFile = "$APP\.env"
-if (-not (Test-Path $envFile)) {
+$envNuevo = -not (Test-Path $envFile)
+if ($envNuevo) {
   $sync = Token 32
   @"
 CAJA_MODO_LOCAL=$Local
@@ -119,7 +120,8 @@ PORT=3000
 $cfg = @{}
 Get-Content $envFile | ForEach-Object { if ($_ -match '^([A-Z_]+)=(.*)$') { $cfg[$matches[1]] = $matches[2] } }
 $escritorio = [Environment]::GetFolderPath('Desktop')
-Set-Content "$escritorio\token-para-railway.txt" $cfg['CAJA_SYNC_TOKEN'] -Encoding ASCII
+# la clave para Railway se deja en el escritorio solo la primera vez (en una actualización ya está cargada)
+if ($envNuevo) { Set-Content "$escritorio\token-para-railway.txt" $cfg['CAJA_SYNC_TOKEN'] -Encoding ASCII }
 
 # ---------- 4. Arranque automático ----------
 Paso 'Arranque automático'
@@ -200,6 +202,8 @@ Write-Host " Servidor de la caja de Vinito $Local instalado"
 Write-Host " PC principal:  http://localhost:3000/caja"
 Write-Host " PC de mozos:   http://$($env:COMPUTERNAME):3000/caja   (o http://$($ip):3000/caja)"
 if ($estado) { Write-Host " Conexión con la nube: $(if ($estado.online) { 'OK' } else { $estado.error })" }
-Write-Host ' Falta: copiar el contenido de token-para-railway.txt (escritorio)'
-Write-Host '        en la variable CAJA_SYNC_TOKEN de Railway y hacer Deploy.'
+if ($envNuevo) {
+  Write-Host ' Falta: copiar el contenido de token-para-railway.txt (escritorio)'
+  Write-Host '        en la variable CAJA_SYNC_TOKEN de Railway y hacer Deploy.'
+}
 Write-Host '=========================================================' -ForegroundColor Green
