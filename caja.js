@@ -222,9 +222,13 @@ module.exports = function montarCaja(app, pool, h) {
       await pool.query('INSERT INTO caja_mesas (id, local, sector, corto, nombre, x, y, w, h, lugares, redonda) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING',
         [t.id, t.local, t.sector, t.corto, t.nombre, t.x, t.y, t.w, t.h, t.lugares, t.redonda]);
     }
-    // la copa se cobra como producto único (precio editable en Configuración); el costo va al abrir la botella
-    await pool.query(`INSERT INTO caja_productos (categoria, nombre, detalle, precio, costo, destino, orden)
-      SELECT 'Vinos por copa', 'Copa de vino', '', 6000, 0, 'barra', -1 WHERE NOT EXISTS (SELECT 1 FROM caja_productos WHERE nombre='Copa de vino')`);
+    // la copa se cobra con dos precios, iguales en ambos locales (editables en Configuración); el costo va al abrir la botella
+    await pool.query(`UPDATE caja_productos SET nombre='Copa de vino 7000', precio=7000 WHERE nombre='Copa de vino'
+      AND NOT EXISTS (SELECT 1 FROM caja_productos WHERE nombre='Copa de vino 7000')`);
+    for (const [nombre, precio, orden] of [['Copa de vino 7000', 7000, -2], ['Copa de vino 8000', 8000, -1]]) {
+      await pool.query(`INSERT INTO caja_productos (categoria, nombre, detalle, precio, costo, destino, orden)
+        SELECT 'Vinos por copa', $1::text, '', $2::numeric, 0, 'barra', $3::int WHERE NOT EXISTS (SELECT 1 FROM caja_productos WHERE nombre=$1::text)`, [nombre, precio, orden]);
+    }
     const np = await pool.query('SELECT COUNT(*)::int AS n FROM caja_productos');
     if (!np.rows[0].n) {
       let o = 0;
@@ -541,7 +545,7 @@ module.exports = function montarCaja(app, pool, h) {
       const c = await cuentaDeLocal(client, req.params.id, local, true);
       const copa = esMesaCopa(c.mesa_id);
       if (copa && tipo !== 'vino_botella') throw fallo(400, 'En Vino por copa solo se cargan botellas de vino');
-      if (tipo === 'vino_copa') throw fallo(400, 'La copa se carga como "Copa de vino"');
+      if (tipo === 'vino_copa') throw fallo(400, 'La copa se carga como "Copa de vino 7000" o "Copa de vino 8000"');
       let item;
       if (tipo === 'producto') {
         const p = (await client.query('SELECT * FROM caja_productos WHERE id=$1 AND activo AND (local IS NULL OR local=$2)', [ref_id, local])).rows[0];

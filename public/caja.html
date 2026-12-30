@@ -385,7 +385,7 @@ function vComandaCopa(m, c) {
   const pend = c ? c.items.filter((i) => !i.enviado).reduce((a, i) => a + i.cantidad, 0) : 0;
   return `<aside class="card col">
     <h2 class="h2" style="font-size:20px">Vino por copa</h2>
-    <p class="note" style="background:var(--bg);padding:10px;border-radius:10px">Cargá acá las botellas que se abren para vender por copa. No se cobran: se descuentan del stock y quedan registradas en el turno. Las copas se cobran en cada mesa como <b>Copa de vino</b>.</p>
+    <p class="note" style="background:var(--bg);padding:10px;border-radius:10px">Cargá acá las botellas que se abren para vender por copa. No se cobran: se descuentan del stock y quedan registradas en el turno. Las copas se cobran en cada mesa como <b>Copa de vino 7000</b> o <b>Copa de vino 8000</b>.</p>
     ${c && c.items.length ? `<div class="lineas scroll">${c.items.map((it) => `<div class="line"><div style="display:flex;align-items:center;gap:10px">
       <span style="display:flex;align-items:center;gap:4px"><button class="qty" aria-label="Restar uno" onclick="cant(${it.id},${it.cantidad - 1})">−</button><b style="min-width:18px;text-align:center">${it.cantidad}</b><button class="qty" aria-label="Sumar uno" onclick="cant(${it.id},${it.cantidad + 1})">+</button></span>
       <span style="flex:1;font-weight:600;font-size:14px">${esc(it.nombre)}</span></div></div>`).join('')}</div>`
