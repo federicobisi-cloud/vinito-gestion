@@ -362,7 +362,7 @@ module.exports = function montarCaja(app, pool, h) {
   // ---------- carta del local: vinos con stock + productos ----------
   async function carta(db, local) {
     const [vinos, prods, copas] = await Promise.all([
-      db.query(`SELECT v.id, v.nombre, v.varietal, v.bodega, v.tipo, v.costo, v.precio_botella, v.precio_copa, v.copas_por_botella,
+      db.query(`SELECT v.id, v.nombre, v.varietal, v.bodega, v.tipo, v.region, v.costo, v.precio_botella, v.precio_copa, v.copas_por_botella,
                        COALESCE((SELECT SUM(m.cantidad) FROM vino_movimientos m WHERE m.vino_id=v.id AND m.local=$1),0) AS stock
                 FROM vinos v JOIN vino_locales vl ON vl.vino_id=v.id AND vl.local=$1
                 WHERE v.activo ORDER BY v.tipo, v.nombre`, [local]),
@@ -374,7 +374,7 @@ module.exports = function montarCaja(app, pool, h) {
       vinos: vinos.rows.map((v) => {
         const stock = num(v.stock), copasAb = abiertas.get(v.id) || 0;
         return {
-          id: v.id, nombre: v.nombre, varietal: v.varietal, bodega: v.bodega, tipo: v.tipo,
+          id: v.id, nombre: v.nombre, varietal: v.varietal, bodega: v.bodega, tipo: v.tipo, region: v.region || null,
           precio_botella: num(v.precio_botella), precio_copa: num(v.precio_copa), copas_por_botella: num(v.copas_por_botella) || 5,
           stock, copas_abiertas: copasAb,
           // sin botellas no se puede comandar: la botella necesita stock; la copa, una botella abierta o stock para abrir otra
@@ -383,7 +383,7 @@ module.exports = function montarCaja(app, pool, h) {
           costo: num(v.costo),
         };
       }),
-      productos: prods.rows.map((p) => ({ id: p.id, categoria: p.categoria, nombre: p.nombre, detalle: p.detalle, precio: num(p.precio), destino: p.destino, costo: num(p.costo) })),
+      productos: prods.rows.map((p) => ({ id: p.id, categoria: p.categoria, nombre: p.nombre, detalle: p.detalle, precio: num(p.precio), destino: p.destino, origen: p.origen || null, costo: num(p.costo) })),
     };
   }
   const sinCostos = (c) => ({ vinos: c.vinos.map(({ costo, ...v }) => v), productos: c.productos.map(({ costo, ...p }) => p) });

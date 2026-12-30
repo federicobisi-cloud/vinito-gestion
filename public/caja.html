@@ -79,6 +79,14 @@ header{flex:0 0 auto;padding:8px 14px}
 .btn.big{min-height:48px}
 .dlg{max-height:96vh;padding:18px 20px;gap:12px}
 .cats button,.lineas>*,.seg button{flex-shrink:0}
+.pcol{display:flex;flex-direction:column;min-height:0;min-width:0;gap:6px}
+.fil{display:flex;gap:5px;align-items:center;flex-wrap:wrap;max-height:146px;overflow-y:auto;scrollbar-width:thin;flex-shrink:0}
+.fil .flbl{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);min-width:38px;flex-shrink:0}
+.pill{flex-shrink:0;min-height:30px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:3px 11px;font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap}
+.pill.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.pill.z{border-color:#6F889A;color:#4F6B7E}.pill.z.on{background:#6F889A;color:#fff}
+.pill.c{border-color:#C54329;color:#A63A24}.pill.c.on{background:#C54329;color:#fff}
+body.tactil .pill{min-height:42px;padding:6px 14px;font-size:14px}
 .prods{grid-auto-rows:max-content}
 .prod .d{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .mesa small.mz{font-size:9px;opacity:.9;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px}
@@ -110,6 +118,7 @@ const U = {              // estado de la pantalla
   vista: 'salon', sector: null, sel: null, cat: null, q: '', pago: null, cierre: null, mover: false, moverA: '',
   notaIdx: null, notaTxt: '', anularIdx: null, motivo: 'Error de carga', op: 'proveedor', opMonto: '', opDet: '', opMedio: 'Efectivo', franja: null,
   admin: null, adminTab: 'reportes', reportes: null, nuevaMesa: false, edProd: null,
+  sub: '', vt: '', vz: '', vc: '',   // subgrupo de la carta y filtros de vinos (tipo, zona, cepa)
 };
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -241,31 +250,76 @@ async function abrirMesaExtra() {
   catch (e) { toast(e.message); }
 }
 function elegirSector(s) { U.sector = s; if (mesaDe(U.sel).sector !== s) U.sel = (S.mesas.find((m) => m.sector === s) || {}).id; U.mover = false; render(); }
+// ---- carta agrupada: Vinos (con filtros por tipo, zona y cepa, como la carta), Tragos y Menú noche con subgrupos ----
+const nrm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+const MENU_NOCHE = ['PLATITOS CALIENTES', 'PLATITOS FRIOS', 'PLATOS PRINCIPALES'];
+const ORDEN_GRUPOS = ['Vinos', 'Vinos por copa', 'Tragos', 'Cafeteria', 'Menú noche'];
+const TIPOS_VINO = [['TINTO', 'Tintos'], ['BLANCO', 'Blancos'], ['ROSADO', 'Rosados'], ['NARANJO', 'Naranjos'], ['ESPUMANTE', 'Espumantes']];
+function grupoDe(p) {
+  const c = nrm(p.categoria);
+  if (MENU_NOCHE.includes(c)) return 'Menú noche';
+  if (/^planilla:(Tragos|Bebidas)$/.test(p.origen || '') && c !== 'CAFETERIA') return 'Tragos';
+  return p.categoria;
+}
 function itemsCarta() {
   const out = [];
   S.carta.vinos.forEach((v) => {
     const nom = v.nombre + (v.varietal && !v.nombre.toLowerCase().includes(String(v.varietal).toLowerCase()) ? ' ' + v.varietal : '');
-    out.push({ cat: 'Botellas', tipo: 'vino_botella', id: v.id, nombre: nom, det: (v.tipo || '') + (v.bodega ? ' · ' + v.bodega : ''), precio: esCopa(U.sel) ? 0 : v.precio_botella, destino: 'barra',
+    out.push({ grupo: 'Vinos', sub: '', tipo: 'vino_botella', id: v.id, nombre: nom,
+      det: [v.varietal, v.region && titulo(v.region), v.bodega].filter(Boolean).join(' · '), vzTxt: titulo(v.region), vcTxt: titulo(v.varietal), precio: esCopa(U.sel) ? 0 : v.precio_botella, destino: 'barra',
+      vt: nrm(v.tipo), vz: v.region ? nrm(v.region) : '', vc: v.varietal ? nrm(v.varietal) : '',
       ok: v.botella_ok, stock: v.botella_ok ? 'Quedan ' + v.stock : 'Agotado', low: !v.botella_ok || v.stock <= 2 });
   });
-  if (!esCopa(U.sel)) S.carta.productos.forEach((p) => out.push({ cat: p.categoria, tipo: 'producto', id: p.id, nombre: p.nombre, det: '', precio: p.precio, destino: p.destino, ok: true }));
+  if (!esCopa(U.sel)) S.carta.productos.forEach((p) => out.push({ grupo: grupoDe(p), sub: p.categoria, tipo: 'producto', id: p.id, nombre: p.nombre, det: '', precio: p.precio, destino: p.destino, ok: true }));
   return out;
 }
+const unicos = (arr) => [...new Set(arr.filter(Boolean))];
+const titulo = (x) => String(x || '').toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()).replace(/ (De|Del|La|Las|Los|Y) /g, (m) => m.toLowerCase());
+function pills(lista, actual, set, clase = '') {
+  return [`<button class="pill ${clase} ${actual ? '' : 'on'}" onclick="${set}='';render()">Todos</button>`]
+    .concat(lista.map(([v, txt]) => `<button class="pill ${clase} ${actual === v ? 'on' : ''}" onclick="${set}='${esc(v)}';render()">${esc(txt)}</button>`)).join('');
+}
+function elegirGrupo(g) { U.cat = g; U.sub = ''; U.vt = ''; U.vz = ''; U.vc = ''; U.q = ''; render(); }
 function vCarta() {
   const todos = itemsCarta();
-  const cats = [...new Set(todos.map((i) => i.cat))];
-  if (!U.cat || !cats.includes(U.cat)) U.cat = cats[0];
+  const grupos = unicos(todos.map((i) => i.grupo)).sort((a, b) => {
+    const ia = ORDEN_GRUPOS.indexOf(a), ib = ORDEN_GRUPOS.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  if (!U.cat || !grupos.includes(U.cat)) { U.cat = grupos[0]; U.sub = ''; }
   const q = U.q.trim().toLowerCase();
-  const lista = (q ? todos.filter((i) => (i.nombre + ' ' + i.det).toLowerCase().includes(q)) : todos.filter((i) => i.cat === U.cat))
-    .sort((a, b) => (b.ok - a.ok));
+  const delGrupo = todos.filter((i) => i.grupo === U.cat);
+  let filtros = '', lista;
+  if (q) lista = todos.filter((i) => (i.nombre + ' ' + i.det).toLowerCase().includes(q));
+  else if (U.cat === 'Vinos') {
+    // igual que la carta: primero el tipo; con un tipo elegido aparecen las zonas y las cepas que hay
+    const tipos = TIPOS_VINO.filter(([t]) => delGrupo.some((i) => i.vt === t)).concat(unicos(delGrupo.map((i) => i.vt)).filter((t) => !TIPOS_VINO.some(([x]) => x === t)).map((t) => [t, titulo(t)]));
+    const porTipo = U.vt ? delGrupo.filter((i) => i.vt === U.vt) : delGrupo;
+    const zonas = unicos(porTipo.map((i) => i.vz)).sort();
+    if (U.vz && !zonas.includes(U.vz)) U.vz = '';
+    const porZona = U.vz ? porTipo.filter((i) => i.vz === U.vz) : porTipo;
+    const cepas = unicos(porZona.map((i) => i.vc)).sort();
+    if (U.vc && !cepas.includes(U.vc)) U.vc = '';
+    filtros = `<div class="fil">${pills(tipos, U.vt, 'U.vt')}</div>` + (U.vt ? `
+      ${zonas.length ? `<div class="fil"><span class="flbl">Zona</span>${pills(zonas.map((z) => [z, (porTipo.find((i) => i.vz === z) || {}).vzTxt || z]), U.vz, 'U.vz', 'z')}</div>` : ''}
+      ${cepas.length ? `<div class="fil"><span class="flbl">Cepa</span>${pills(cepas.map((c) => [c, (porZona.find((i) => i.vc === c) || {}).vcTxt || c]), U.vc, 'U.vc', 'c')}</div>` : ''}` : '');
+    lista = porZona.filter((i) => !U.vc || i.vc === U.vc);
+  } else {
+    const subs = unicos(delGrupo.map((i) => i.sub));
+    if (U.sub && !subs.includes(U.sub)) U.sub = '';
+    if (subs.length > 1) filtros = `<div class="fil">${pills(subs.map((x) => [x, x]), U.sub, 'U.sub')}</div>`;
+    lista = delGrupo.filter((i) => !U.sub || i.sub === U.sub);
+  }
+  lista = lista.sort((a, b) => (b.ok - a.ok));
   return `<section class="card col">
     <div class="row-between"><h2 class="h2">Productos</h2>
     <input class="fld" style="flex:0 1 300px;min-height:38px" placeholder="Buscar producto…" aria-label="Buscar producto" value="${esc(U.q)}" oninput="U.q=this.value;renderKeep(this)"></div>
     <div class="carta">
-      <nav class="cats scroll" data-scroll="cats">${cats.map((c) => `<button class="${!q && U.cat === c ? 'on' : ''}" onclick="U.cat='${esc(c)}';U.q='';render()">${esc(c)}</button>`).join('')}</nav>
-      <div class="prods scroll" data-scroll="prods-${esc(q ? 'q' : U.cat)}">${lista.map((i) => `<button class="prod" ${i.ok ? '' : 'disabled'} onclick="agregar('${i.tipo}',${i.id})">
+      <nav class="cats scroll" data-scroll="cats">${grupos.map((c) => `<button class="${!q && U.cat === c ? 'on' : ''}" onclick="elegirGrupo('${esc(c)}')">${esc(c)}</button>`).join('')}</nav>
+      <div class="pcol">${q ? '' : filtros}
+      <div class="prods scroll" data-scroll="prods-${esc(q ? 'q' : U.cat + U.sub + U.vt + U.vz + U.vc)}">${lista.map((i) => `<button class="prod" ${i.ok ? '' : 'disabled'} onclick="agregar('${i.tipo}',${i.id})">
         <span style="display:flex;flex-direction:column;gap:2px"><span class="n">${esc(i.nombre)}</span>${i.det ? `<span class="d">${esc(i.det)}</span>` : ''}${i.stock ? `<span class="stock ${i.low ? 'low' : ''}">${esc(i.stock)}</span>` : ''}</span>
-        <span style="display:flex;width:100%;justify-content:space-between;align-items:center"><b>${money(i.precio)}</b><span class="tag ${i.destino}">${SECT[i.destino]}</span></span></button>`).join('') || '<p class="note">Sin productos.</p>'}</div>
+        <span style="display:flex;width:100%;justify-content:space-between;align-items:center"><b>${money(i.precio)}</b><span class="tag ${i.destino}">${SECT[i.destino]}</span></span></button>`).join('') || '<p class="note">Sin productos.</p>'}</div></div>
     </div>
   </section>`;
 }

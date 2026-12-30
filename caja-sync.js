@@ -85,7 +85,7 @@ function montarNube(app, pool, d) {
         pool.query('SELECT * FROM caja_usuarios WHERE local=$1', [local]),
         pool.query('SELECT * FROM caja_productos WHERE local IS NULL OR local=$1', [local]),
         pool.query('SELECT * FROM caja_mesas WHERE local=$1 AND NOT COALESCE(extra,false)', [local]),
-        pool.query(`SELECT v.id, v.nombre, v.bodega, v.varietal, v.tipo, v.costo, v.precio_botella, v.precio_copa, v.copas_por_botella, v.activo
+        pool.query(`SELECT v.id, v.nombre, v.bodega, v.varietal, v.tipo, v.region, v.costo, v.precio_botella, v.precio_copa, v.copas_por_botella, v.activo
           FROM vinos v WHERE EXISTS (SELECT 1 FROM vino_locales l WHERE l.vino_id=v.id AND l.local=$1)`, [local]),
         pool.query('SELECT vino_id, local FROM vino_locales WHERE local=$1', [local]),
         // stock de la nube sin contar lo que subió el propio local (eso el local ya lo tiene)
@@ -178,6 +178,7 @@ async function esquemaLocal(pool, local) {
       costo NUMERIC DEFAULT 0, precio_botella NUMERIC DEFAULT 0, precio_copa NUMERIC DEFAULT 0,
       copas_por_botella NUMERIC DEFAULT 5, activo BOOLEAN DEFAULT true
     );
+    ALTER TABLE vinos ADD COLUMN IF NOT EXISTS region TEXT;
     CREATE TABLE IF NOT EXISTS vino_locales (vino_id INTEGER NOT NULL REFERENCES vinos(id) ON DELETE CASCADE, local TEXT NOT NULL, PRIMARY KEY (vino_id, local));
     CREATE TABLE IF NOT EXISTS vino_movimientos (
       id SERIAL PRIMARY KEY, vino_id INTEGER NOT NULL REFERENCES vinos(id) ON DELETE CASCADE, local TEXT NOT NULL, tipo TEXT NOT NULL,
