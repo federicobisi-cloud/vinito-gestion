@@ -351,7 +351,13 @@ function vCarta() {
     </div>
   </section>`;
 }
-function renderKeep(el) { const pos = el.selectionStart; render(); const n = document.querySelector('input[aria-label="Buscar producto"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
+// al buscar se cambia solo la lista de productos: el campo no se rehace, así no pierde el foco ni se cierra el teclado en pantalla
+function renderKeep(el) {
+  const card = el.closest('section'), vieja = card && card.querySelector('.carta');
+  const tmp = document.createElement('div'); renderSinScroll(tmp);
+  const nueva = (tmp.querySelector('input[aria-label="Buscar producto"]') || {}).closest ? tmp.querySelector('input[aria-label="Buscar producto"]').closest('section').querySelector('.carta') : null;
+  if (vieja && nueva) vieja.replaceWith(nueva); else { const pos = el.selectionStart; render(); const n = document.querySelector('input[aria-label="Buscar producto"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
+}
 async function agregar(tipo, id) {
   const m = U.sel; let c = cuentaDe(m);
   try {
