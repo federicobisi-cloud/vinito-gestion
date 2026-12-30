@@ -166,6 +166,7 @@ if (Test-Path $agCfg) {
   }
   # versión nueva del agente y arranque oculto (sin ventana que alguien pueda cerrar sin querer)
   Copy-Item "$APP\agente-impresion\agente.js" 'C:\vinito-impresion\agente.js' -Force
+  Copy-Item "$APP\agente-impresion\iniciar.bat" 'C:\vinito-impresion\iniciar.bat' -Force
   $vbs = 'C:\vinito-impresion\oculto.vbs'
   Set-Content $vbs 'CreateObject("WScript.Shell").Run "cmd /c cd /d C:\vinito-impresion && iniciar.bat >> agente.log 2>&1", 0, False' -Encoding ASCII
   $inicio = [Environment]::GetFolderPath('Startup')
