@@ -397,6 +397,13 @@ function vComanda() {
       ${c.desc_resto ? fila(`Descuento platos (${c.desc_resto}%)`, money(-c.desc_resto_monto), 'color:var(--ok);font-weight:600') : ''}
       ${c.desc_total ? fila(`Descuento al total (${c.desc_total}%)`, money(-c.desc_total_monto), 'color:var(--ok);font-weight:600') : ''}
       ${S.servicioUnit ? fila(`Servicio de mesa (${c.cubiertos || 0} × ${money(S.servicioUnit)})`, money(c.servicio), 'color:var(--mut)') : ''}
+      ${c.nc_monto ? fila(`Nota de crédito <span class="mut" style="font-weight:400">· ${esc(c.nc_motivo || '')}</span>`, money(-c.nc_monto), 'color:var(--bad);font-weight:600') : ''}
+      ${S.puedeNC && c.items.length && !c.pagos.length ? (U.nc ? `<div style="display:flex;flex-direction:column;gap:6px;background:var(--wineL);border-radius:10px;padding:10px">
+        <b style="font-size:13px;color:#5A1526">Nota de crédito</b>
+        <div style="display:flex;gap:6px"><input class="fs" id="ncMonto" inputmode="numeric" placeholder="Monto $" style="width:110px" value="${c.nc_monto || ''}">
+        <input class="fs" id="ncMotivo" placeholder="¿Por qué? (obligatorio)" style="flex:1" value="${esc(c.nc_motivo || '')}"></div>
+        <div style="display:flex;gap:6px;justify-content:flex-end">${c.nc_monto ? '<button class="btn2" onclick="notaCredito(0)">Quitar</button>' : ''}<button class="btn2" onclick="U.nc=false;render()">Cancelar</button><button class="btn2" style="background:var(--wine);color:#fff;border-color:var(--wine)" onclick="notaCredito()">Guardar</button></div></div>`
+        : `<button class="mini" style="align-self:flex-start" onclick="U.nc=true;render();setTimeout(()=>{const i=$('#ncMonto');if(i)i.focus()},0)">${c.nc_monto ? 'Cambiar nota de crédito' : '+ Nota de crédito'}</button>`) : ''}
       ${c.pagado ? fila('Ya pagado', money(c.pagado), 'font-weight:600') : ''}
       <div class="tl" style="align-items:baseline"><b>Total</b><b class="total">${money(c.total)}</b></div>
       <button class="btn big" ${pend ? '' : 'disabled'} onclick="enviar()">Enviar comanda${pend ? ' (' + pend + ')' : ''}</button>
@@ -423,6 +430,14 @@ const enviarCopa = () => act(() => api('/cuentas/' + cuentaSel().id + '/enviar',
 const cant = (id, n) => act(() => api('/items/' + id, { method: 'PATCH', body: { cantidad: n } }));
 const guardarNota = (id) => { const v = $('#notaIn').value; U.notaIdx = null; act(() => api('/items/' + id, { method: 'PATCH', body: { nota: v } })); };
 const anular = (id) => { const mo = $('#motivoIn').value; U.anularIdx = null; act(() => api('/items/' + id + '/anular', { body: { motivo: mo } }), 'Ítem anulado. Queda registrado para los socios.'); };
+async function notaCredito(monto) {
+  const m = monto === 0 ? 0 : Math.round(Number(String($('#ncMonto').value).replace(/\D/g, '')) || 0);
+  const motivo = monto === 0 ? '' : $('#ncMotivo').value.trim();
+  if (monto !== 0 && !m) { toast('Poné el monto de la nota de crédito'); return; }
+  if (monto !== 0 && motivo.length < 5) { toast('Escribí por qué se hace la nota de crédito'); $('#ncMotivo').focus(); return; }
+  U.nc = false;
+  act(() => api('/cuentas/' + cuentaSel().id + '/nota-credito', { body: { monto: m, motivo } }), m ? 'Nota de crédito por ' + money(m) + ' cargada. Va en el reporte con el motivo.' : 'Nota de crédito quitada');
+}
 const desc = (k, v) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { [k]: v } }));
 const cubiertos = (n) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { cubiertos: Math.max(0, n) } }));
 const ponerAlias = (v) => act(() => api('/cuentas/' + cuentaSel().id, { method: 'PATCH', body: { alias: v } }), v ? 'Mesa ' + v.replace(/^mesa\s+/i, '') : 'Sin número');
@@ -439,12 +454,13 @@ function vPago() {
   const totalPago = p.interno ? c.total - c.servicio : c.total - c.servicio + (S.servicioUnit || 0) * p.cub;
   const k = c.pagos.length + 1, parte = p.partes > 1 ? (k >= p.partes ? totalPago - c.pagado : Math.round(totalPago / p.partes)) : totalPago - c.pagado;
   const precargados = c.cubiertos > 0 && !c.pagos.length;
-  const listo = p.interno ? !!p.persona : p.cub >= 1 && (!precargados || p.cubOk);
+  const listo = p.interno ? !!p.persona : (p.cub >= 1 || c.solo_bebida) && (!precargados || p.cubOk);
   p._base = listo;
   const personas = [...S.socios.map((x) => ['Socio', x]), ...S.personal.map((x) => ['Empleado', x.nombre])];
   return `<div class="modal"><div class="dlg" role="dialog" aria-label="Cobrar">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:22px">${p.interno ? 'Consumo interno · ' : 'Cobrar '}${esc(nombreUI(m, c))}</h2><b style="font-family:'Space Grotesk';font-size:26px">${money(p.interno ? totalPago : parte)}</b></div>
-    ${!p.interno && S.servicioUnit ? `<div style="background:var(--bg);padding:8px 12px;border-radius:10px;font-size:13px">Incluye servicio de mesa: ${p.cub} × ${money(S.servicioUnit)} = ${money(S.servicioUnit * p.cub)}</div>` : ''}
+    ${!p.interno && S.servicioUnit && p.cub > 0 ? `<div style="background:var(--bg);padding:8px 12px;border-radius:10px;font-size:13px">Incluye servicio de mesa: ${p.cub} × ${money(S.servicioUnit)} = ${money(S.servicioUnit * p.cub)}</div>` : ''}
+    ${c.nc_monto ? `<div style="background:var(--wineL);color:#5A1526;padding:8px 12px;border-radius:10px;font-size:13px">Incluye nota de crédito por ${money(c.nc_monto)} · ${esc(c.nc_motivo || '')}</div>` : ''}
     ${(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto) ? `<div style="background:var(--okL);color:var(--ok);padding:8px 12px;border-radius:10px;font-size:13px">Incluye descuentos por ${money(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto)}</div>` : ''}
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[...S.medios, 'Consumo interno'].map((x) => `<button class="pill ${(x === 'Consumo interno' ? p.interno : !p.interno && p.medio === x) ? 'onw' : ''}" style="border-radius:10px;min-height:48px" ${x === 'Consumo interno' && c.pagos.length ? 'disabled' : ''} onclick="${x === 'Consumo interno' ? 'U.pago.interno=true' : `U.pago.interno=false;U.pago.medio='${x}'`};render()">${x}</button>`).join('')}</div>
     ${!p.interno && pideCupon(p.medio) ? `<label class="lbl">Número de cupón (${esc(p.medio)})<input class="fld" id="pagoCupon" inputmode="numeric" placeholder="Nº de cupón o de operación" value="${esc(p.cupon)}" oninput="U.pago.cupon=this.value;$('#btnPago').disabled=!pagoListo()"></label>` : ''}
@@ -459,7 +475,8 @@ function vPago() {
       <b style="font-family:'Space Grotesk';font-size:28px;min-width:40px;text-align:center">${p.cub}</b>
       <button class="qty" style="width:48px;height:48px" aria-label="Sumar cubierto" onclick="U.pago.cub++;U.pago.cubOk=true;render()">+</button>
       ${precargados ? `<button class="pill ${p.cubOk ? 'ong' : ''}" style="min-height:48px;border-radius:10px" onclick="U.pago.cubOk=true;render()">${p.cubOk ? 'Confirmado' : 'Sí, es correcto'}</button>` : ''}</div>
-      ${!listo ? `<span style="font-size:12px;font-weight:600;color:var(--bad)">${p.cub < 1 ? 'Cargá la cantidad de personas de la mesa para poder cobrar.' : 'Confirmá o corregí los cubiertos para poder cobrar.'}</span>` : ''}</div>
+      ${!listo ? `<span style="font-size:12px;font-weight:600;color:var(--bad)">${p.cub < 1 ? 'Cargá la cantidad de personas de la mesa para poder cobrar.' : 'Confirmá o corregí los cubiertos para poder cobrar.'}</span>`
+        : c.solo_bebida && p.cub < 1 ? '<span class="note">Solo bebidas: se puede cerrar sin cubiertos.</span>' : ''}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['B', 'Ticket B', 'Consumidor final'], ['A', 'Factura A', 'Con CUIT']].map(([v, l, d]) => `<button class="pill ${p.comp === v ? 'on' : ''}" style="border-radius:10px;min-height:54px" onclick="U.pago.comp='${v}';render()">${l}<br><small>${d}</small></button>`).join('')}</div>
     ${p.comp === 'A' ? `<label class="lbl">CUIT del cliente<input class="fld" placeholder="30-00000000-0" value="${esc(p.cuit)}" onchange="U.pago.cuit=this.value"></label>` : ''}`}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn big" style="background:#fff;color:var(--ink);border:1.5px solid #DDD5CC" onclick="U.pago=null;render()">Cancelar</button>

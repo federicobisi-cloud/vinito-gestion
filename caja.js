@@ -193,6 +193,11 @@ module.exports = function montarCaja(app, pool, h) {
     await pool.query('ALTER TABLE caja_mesas ADD COLUMN IF NOT EXISTS extra BOOLEAN DEFAULT false');
     await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS mozo TEXT');
     await pool.query('ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS alias TEXT');
+    // nota de crédito de la mesa: la hace el encargado en la PC principal, siempre con el motivo
+    await pool.query(`ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS nc_monto NUMERIC DEFAULT 0;
+      ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS nc_motivo TEXT;
+      ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS nc_por TEXT;
+      ALTER TABLE caja_cuentas ADD COLUMN IF NOT EXISTS nc_at TIMESTAMPTZ`);
     await pool.query('ALTER TABLE caja_mesas ADD COLUMN IF NOT EXISTS nombrable BOOLEAN DEFAULT false');
     await pool.query('ALTER TABLE caja_productos ADD COLUMN IF NOT EXISTS extra_cocina TEXT');
     await pool.query('ALTER TABLE caja_pagos ADD COLUMN IF NOT EXISTS cupon TEXT');
@@ -364,7 +369,18 @@ module.exports = function montarCaja(app, pool, h) {
     const sub = vinos + resto - dv - dr, dt = Math.round(sub * num(cuenta.desc_total) / 100);
     // el servicio de mesa va aparte: no entra en los descuentos
     const servicio = esMesaCopa(cuenta.mesa_id) ? 0 : Math.round(num(srvUnit)) * Math.max(0, num(cuenta.cubiertos));
-    return { vinos, resto, desc_vinos_monto: dv, desc_resto_monto: dr, desc_total_monto: dt, servicio, servicio_unit: Math.round(num(srvUnit)), total: sub - dt + servicio };
+    // la nota de crédito se resta al final y nunca deja la cuenta en negativo
+    const nc = Math.min(Math.max(0, Math.round(num(cuenta.nc_monto))), Math.max(0, sub - dt + servicio));
+    return { vinos, resto, desc_vinos_monto: dv, desc_resto_monto: dr, desc_total_monto: dt, servicio, servicio_unit: Math.round(num(srvUnit)), nc_monto: nc, total: sub - dt + servicio - nc };
+  }
+  // bebidas: vinos, copas y lo que viene de la hoja de tragos o bebidas (incluye cafetería). Una mesa solo con bebidas cierra sin cubiertos
+  const HOJAS_BEBIDA = ['planilla:Tragos', 'planilla:Bebidas'];
+  async function idsBebida(db) {
+    return new Set((await db.query('SELECT id FROM caja_productos WHERE origen = ANY($1::text[])', [HOJAS_BEBIDA])).rows.map((r) => r.id));
+  }
+  function soloBebida(items, bebidas) {
+    const vivos = items.filter((i) => !i.anulado_at);
+    return vivos.length > 0 && vivos.every((i) => i.tipo === 'vino_botella' || i.tipo === 'vino_copa' || i.categoria === 'Vinos por copa' || (i.tipo === 'producto' && bebidas.has(Number(i.ref_id))));
   }
   const servicioUnit = (cfg, franja) => {
     const sm = cfg.servicio_mesa || {};
@@ -388,7 +404,8 @@ module.exports = function montarCaja(app, pool, h) {
     const tot = totales(c, its, await servicioDeCuenta(db, c));
     await imprimir(db, c.local, 'barra', c.id, {
       tipo, mesa: mesa.nombre, comanda: c.numero, usuario, mozo: c.mozo, cubiertos: c.cubiertos,
-      lineas: its.map((i) => ({ cantidad: i.cantidad, nombre: i.nombre, importe: num(i.precio) * i.cantidad })),
+      lineas: [...its.map((i) => ({ cantidad: i.cantidad, nombre: i.nombre, importe: num(i.precio) * i.cantidad })),
+        ...(tot.nc_monto ? [{ cantidad: 1, nombre: 'Nota de credito', importe: -tot.nc_monto }] : [])],
       descuentos: { vinos: num(c.desc_vinos), resto: num(c.desc_resto), total: num(c.desc_total) }, ...tot, ...(extra || {}),
     });
   }
@@ -452,9 +469,11 @@ module.exports = function montarCaja(app, pool, h) {
       const movs = turno ? (await pool.query('SELECT id, tipo, detalle, medio, monto, usuario, created_at FROM caja_movimientos WHERE turno_id=$1 ORDER BY id', [turno.id])).rows : [];
       // empleados (para cargar su consumo a costo): los mismos que fichan con el DNI
       const personal = (await pool.query('SELECT id, nombre FROM caja_personal WHERE activo ORDER BY nombre').catch(() => ({ rows: [] }))).rows;
+      const bebidas = await idsBebida(pool);
       res.json({
         usuario: req.caja, local, medios: MEDIOS, mediosCupon: MEDIOS_CUPON, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
         sync: h.syncEstado ? h.syncEstado() : null, impresion: await estadoImpresion(local), soloLectura: !MODO_LOCAL && (cfg.modo_local || []).includes(local),
+        puedeNC: req.caja.rol !== 'mozo' && (!MODO_LOCAL || esPrincipal(req)),
         turnos: (cfg.turnos || {})[local] || [], socios: cfg.socios || [], personal, mozos: cfg.mozos || [], cambioSugerido: num(cfg.cambio_sugerido), servicioUnit: srvUnit,
         turno: turno && { id: turno.id, numero: turno.numero, franja: turno.franja, abierto_por: turno.abierto_por, abierto_at: turno.abierto_at, cambio_inicial: num(turno.cambio_inicial) },
         ultimoCierre: ultimo.rows[0] ? { numero: ultimo.rows[0].numero, franja: ultimo.rows[0].franja, por: ultimo.rows[0].cerrado_por, cambio: num(ultimo.rows[0].cambio_deja) } : null,
@@ -468,6 +487,7 @@ module.exports = function montarCaja(app, pool, h) {
             items: its.filter((i) => !i.anulado_at).map((i) => ({ id: i.id, tipo: i.tipo, ref_id: i.ref_id, nombre: i.nombre, precio: num(i.precio), destino: i.destino, cantidad: i.cantidad, nota: i.nota, enviado: !!i.enviado_at })),
             pagos: pgs.map((p) => ({ medio: p.medio, monto: num(p.monto) })),
             pagado: pgs.reduce((a, p) => a + num(p.monto), 0),
+            nc_motivo: c.nc_motivo || null, solo_bebida: soloBebida(its, bebidas),
             ...totales(c, its, srvUnit),
           };
         }),
@@ -721,6 +741,26 @@ module.exports = function montarCaja(app, pool, h) {
     } catch (err) { err500(res, err, 'Error al guardar'); }
   });
 
+  // nota de crédito de la mesa: solo el encargado, en la PC principal, y siempre con el motivo. Monto 0 la saca
+  app.post('/api/caja/cuentas/:id/nota-credito', requireCaja, soloEncargado, async (req, res) => {
+    const { local, nombre } = req.caja;
+    if (MODO_LOCAL && !esPrincipal(req)) return res.status(403).json({ error: 'La nota de crédito se hace en la PC principal' });
+    const b = req.body || {};
+    const monto = Math.round(num(b.monto));
+    const motivo = String(b.motivo || '').trim().slice(0, 200);
+    if (monto < 0) return res.status(400).json({ error: 'Revisá el monto' });
+    if (monto > 0 && motivo.length < 5) return res.status(400).json({ error: 'Escribí por qué se hace la nota de crédito' });
+    try {
+      const c = await cuentaDeLocal(pool, req.params.id, local);
+      if (esMesaCopa(c.mesa_id)) throw fallo(400, 'Vino por copa no lleva nota de crédito');
+      const pag = (await pool.query('SELECT COUNT(*)::int AS n FROM caja_pagos WHERE cuenta_id=$1', [c.id])).rows[0].n;
+      if (pag) throw fallo(409, 'La mesa ya tiene pagos: la nota de crédito se hace antes de cobrar');
+      if (monto > 0) await pool.query('UPDATE caja_cuentas SET nc_monto=$1, nc_motivo=$2, nc_por=$3, nc_at=now() WHERE id=$4', [monto, motivo, nombre, c.id]);
+      else await pool.query('UPDATE caja_cuentas SET nc_monto=0, nc_motivo=NULL, nc_por=NULL, nc_at=NULL WHERE id=$1', [c.id]);
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al guardar la nota de crédito'); }
+  });
+
   // mueve la cuenta a otra mesa; si la mesa de destino está ocupada, se unen
   app.post('/api/caja/cuentas/:id/mover', requireCaja, soloEncargado, async (req, res) => {
     const { local } = req.caja;
@@ -730,6 +770,7 @@ module.exports = function montarCaja(app, pool, h) {
       const c = await cuentaDeLocal(client, req.params.id, local, true);
       const pag = (await client.query('SELECT COUNT(*)::int AS n FROM caja_pagos WHERE cuenta_id=$1', [c.id])).rows[0].n;
       if (pag) throw fallo(409, 'No se puede mover una mesa que ya tiene pagos parciales');
+      if (num(c.nc_monto) > 0) throw fallo(409, 'Sacá la nota de crédito antes de mover la mesa');
       const destino = (await client.query('SELECT id, nombre FROM caja_mesas WHERE id=$1 AND local=$2', [req.body.mesa_id, local])).rows[0];
       if (!destino || destino.id === c.mesa_id) throw fallo(400, 'Elegí otra mesa');
       if (esMesaCopa(c.mesa_id) || esMesaCopa(destino.id)) throw fallo(400, 'Vino por copa no se mueve ni se une con otras mesas');
@@ -763,8 +804,8 @@ module.exports = function montarCaja(app, pool, h) {
       if (esMesaCopa(c.mesa_id)) throw fallo(400, 'Vino por copa no se cobra: enviá la comanda y queda registrado');
       const its = (await client.query('SELECT * FROM caja_items WHERE cuenta_id=$1', [c.id])).rows;
       if (its.some((i) => !i.enviado_at && !i.anulado_at)) throw fallo(409, 'Hay productos sin enviar a barra o cocina');
-      const cubiertos = Math.round(num(b.cubiertos));
-      if (cubiertos < 1) throw fallo(400, 'Cargá la cantidad de cubiertos');
+      const cubiertos = Math.max(0, Math.round(num(b.cubiertos)));
+      if (cubiertos < 1 && !soloBebida(its, await idsBebida(client))) throw fallo(400, 'Cargá la cantidad de cubiertos');
       if (cubiertos !== c.cubiertos) await client.query('UPDATE caja_cuentas SET cubiertos=$1 WHERE id=$2', [cubiertos, c.id]);
       c.cubiertos = cubiertos;
       const tot = totales(c, its, servicioUnit(await config(), t.franja));

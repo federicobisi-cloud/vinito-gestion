@@ -36,7 +36,7 @@ async function armarReporte(pool, turnoId, h) {
   // ---- ventas (mesas cobradas) ----
   const vinos = new Map(), resto = new Map(), copas = { cant: 0, ingreso: 0 };
   let ventasCarta = 0, descuentos = 0, servicio = 0, ventasNetas = 0, cubiertos = 0, mesas = 0, comisionTotal = 0;
-  const desc = { vinos: 0, platos: 0, total: 0 }, descMesas = [], porMozo = new Map();
+  const desc = { vinos: 0, platos: 0, total: 0 }, descMesas = [], porMozo = new Map(), notasCredito = [];
   const internos = [], copasAbiertas = new Map();
   for (const c of cuentas) {
     const its = items.filter((i) => i.cuenta_id === c.id);
@@ -61,10 +61,13 @@ async function armarReporte(pool, turnoId, h) {
     const d = tot.desc_vinos_monto + tot.desc_resto_monto + tot.desc_total_monto;
     descuentos += d; desc.vinos += tot.desc_vinos_monto; desc.platos += tot.desc_resto_monto; desc.total += tot.desc_total_monto;
     if (d) descMesas.push({ mozo: c.mozo, mesa: c.mesa, hora: c.cerrada_at, por: c.cerrada_por, vinos: n(c.desc_vinos), platos: n(c.desc_resto), total: n(c.desc_total), monto: d });
+    if (tot.nc_monto) notasCredito.push({ mesa: c.mesa, hora: c.nc_at || c.cerrada_at, por: c.nc_por || c.cerrada_por, mozo: c.mozo, motivo: c.nc_motivo, monto: tot.nc_monto });
     const comCta = pagosCta.filter((p) => p.cuenta_id === c.id).reduce((a, p) => a + n(p.monto) * n(p.comision_pct) / 100, 0);
     comisionTotal += comCta;
     // cada línea con su parte de descuento y de comisión de tarjeta
-    const fv = (1 - n(c.desc_vinos) / 100) * (1 - n(c.desc_total) / 100), fr = (1 - n(c.desc_resto) / 100) * (1 - n(c.desc_total) / 100);
+    // la nota de crédito baja en la misma proporción lo cobrado de cada línea
+    const baseNc = tot.total + tot.nc_monto - tot.servicio, fnc = tot.nc_monto && baseNc > 0 ? Math.max(0, 1 - tot.nc_monto / baseNc) : 1;
+    const fv = (1 - n(c.desc_vinos) / 100) * (1 - n(c.desc_total) / 100) * fnc, fr = (1 - n(c.desc_resto) / 100) * (1 - n(c.desc_total) / 100) * fnc;
     for (const i of its) {
       const esVino = i.tipo === 'vino_botella' || i.categoria === 'Vinos por copa';
       const neto = n(i.precio) * i.cantidad * (esVino ? fv : fr);
@@ -114,7 +117,8 @@ async function armarReporte(pool, turnoId, h) {
     pasanArr.push({ mesa: c.mesa, total: totales(c, its, srv).total });
   }
 
-  const datos = { t, mesas, cubiertos, ventasCarta, descuentos, servicio, ventasNetas, comisionTotal, costoTotal, ganancia, cobrado,
+  const ncTotal = notasCredito.reduce((a, x) => a + x.monto, 0);
+  const datos = { t, notasCredito, ncTotal, mesas, cubiertos, ventasCarta, descuentos, servicio, ventasNetas, comisionTotal, costoTotal, ganancia, cobrado,
     costoVinos, costoCopas, costoResto, internos, negativos, negTotal, contado, esperado, dif };
 
   // ---------- HTML ----------
@@ -134,7 +138,7 @@ async function armarReporte(pool, turnoId, h) {
   const kpis = [
     ['Ventas netas', plata(ventasNetas)], ['Costo de mercadería', plata(costoTotal)], ['Ganancia bruta', plata(ganancia), ganancia >= 0 ? C.ok : C.bad],
     ['Mesas', String(mesas)], ['Cubiertos', String(cubiertos)], ['Ticket promedio', plata(mesas ? ventasNetas / mesas : 0)],
-    ['Promedio por cubierto', plata(cubiertos ? ventasNetas / cubiertos : 0)], ['Descuentos', plata(descuentos)], ['Negativos', `${negativos.length} · ${plata(negTotal)}`, negativos.length ? C.bad : C.ink],
+    ['Promedio por cubierto', plata(cubiertos ? ventasNetas / cubiertos : 0)], ['Descuentos', plata(descuentos)], ['Notas de crédito', `${notasCredito.length} · ${plata(ncTotal)}`, notasCredito.length ? C.bad : C.ink], ['Negativos', `${negativos.length} · ${plata(negTotal)}`, negativos.length ? C.bad : C.ink],
   ];
   const filasKpi = [];
   for (let i = 0; i < kpis.length; i += 3) filasKpi.push(`<tr>${kpis.slice(i, i + 3).map((k) => kpi(...k)).join('')}</tr>`);
@@ -179,6 +183,9 @@ async function armarReporte(pool, turnoId, h) {
   cuerpo.push(seccion('Descuentos', descMesas.length ? tabla([['Hora'], ['Mesa'], ['Vinos', 1], ['Platos', 1], ['Total', 1], ['Monto', 1], ['Cobró']],
     descMesas.map((x) => `<tr>${td(hora(x.hora))}${td(esc(x.mesa))}${td(x.vinos ? x.vinos + '%' : '—', 1)}${td(x.platos ? x.platos + '%' : '—', 1)}${td(x.total ? x.total + '%' : '—', 1)}${td(plata(x.monto), 1)}${td(esc(x.por))}</tr>`),
     [['Total'], [''], [plata(desc.vinos), 1], [plata(desc.platos), 1], [plata(desc.total), 1], [plata(descuentos), 1], ['']]) : vacio('No hubo descuentos.')));
+  cuerpo.push(seccion('Notas de crédito', notasCredito.length ? tabla([['Hora'], ['Mesa'], ['Motivo'], ['Hizo'], ['Monto', 1]],
+    notasCredito.map((x) => `<tr>${td(hora(x.hora))}${td(esc(x.mesa))}${td(esc(x.motivo || '—'))}${td(esc(x.por || '—'))}${td(plata(x.monto), 1, `font-weight:600;color:${C.bad}`)}</tr>`),
+    [['Total'], [''], [''], [''], [plata(ncTotal), 1]]) : vacio('No hubo notas de crédito.'), 'Las hace solo el encargado en la PC principal, siempre con el motivo. Ya están restadas de las ventas.'));
   cuerpo.push(seccion('Movimientos de caja', movsArr.length ? tabla([['Hora'], ['Operación'], ['Detalle'], ['Medio'], ['Usuario'], ['Monto', 1]],
     movsArr.map((m) => `<tr>${td(hora(m.created_at))}${td(esc(m.op.nombre))}${td(esc([m.destinatario && 'Para: ' + m.destinatario, m.detalle].filter(Boolean).join(' · ') || '—'))}${td(esc(m.medio))}${td(esc(m.usuario))}${td(plata(m.op.signo * n(m.monto)), 1, `font-weight:600;color:${m.op.signo > 0 ? C.ok : C.bad}`)}</tr>`)) : vacio('No hubo operaciones de caja.')));
   const filasB = Object.entries(billetes).filter(([k]) => k !== 'monedas').sort((a, b) => Number(b[0]) - Number(a[0]))
