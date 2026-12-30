@@ -24,3 +24,8 @@ Si la PC principal está apagada o sin internet, nada se pierde: los tickets que
 ## Uso diario
 
 Al prender la PC se abre una ventana negra "Impresion Vinito": **no cerrarla** (se puede minimizar). Ahí se ve cada ticket que sale y cualquier error.
+
+
+## Sonido
+
+La comandera de cocina (Sector 2) suena al imprimir cada ticket. Para apagarlo, poné `"sonido": false` en esa impresora de `config.json`; para que suene otra, `"sonido": true`.

@@ -59,6 +59,8 @@ class Ticket {
   }
   envuelto(s, sangria = '') { partir(String(s), ANCHO - sangria.length).forEach((p) => this.linea(sangria + p)); return this; }
   cortar() { return this.raw(0x0a, 0x0a, 0x0a, GS, 0x56, 0x42, 0x00); } // avanza y corta
+  // chicharra de la comandera (ESC B n t: n pitidos de t × 50 ms). Las que no tienen chicharra lo ignoran
+  sonar(veces = 3, largo = 3) { return this.raw(ESC, 0x42, veces, largo); }
   buffer() { return Buffer.concat(this.partes); }
 }
 function partir(s, ancho) {
@@ -125,7 +127,13 @@ function armar(item) {
   } else {
     t.linea(JSON.stringify(c).slice(0, 400));
   }
+  // la comandera de cocina (Sector 2) suena al imprimir, como con el sistema anterior. Se apaga con "sonido": false en config.json
+  if (suena(item.destino)) t.sonar();
   return t.cortar().buffer();
+}
+function suena(destino) {
+  const imp = (CFG.impresoras || {})[destino] || {};
+  return imp.sonido != null ? !!imp.sonido : destino === 'cocina';
 }
 
 // ---------- salida a la impresora ----------
