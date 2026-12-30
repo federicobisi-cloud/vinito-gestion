@@ -80,7 +80,7 @@ function montarNube(app, pool, d) {
     const local = req.syncLocal, off = OFFSET[local];
     await listo;
     try {
-      const [cfg, us, pr, ms, vs, vl, st] = await Promise.all([
+      const [cfg, us, pr, ms, vs, vl, ub, st] = await Promise.all([
         pool.query('SELECT clave, valor FROM caja_config'),
         pool.query('SELECT * FROM caja_usuarios WHERE local=$1', [local]),
         pool.query('SELECT * FROM caja_productos WHERE local IS NULL OR local=$1', [local]),
@@ -88,10 +88,11 @@ function montarNube(app, pool, d) {
         pool.query(`SELECT v.id, v.nombre, v.bodega, v.varietal, v.tipo, v.region, v.costo, v.precio_botella, v.precio_copa, v.copas_por_botella, v.activo
           FROM vinos v WHERE EXISTS (SELECT 1 FROM vino_locales l WHERE l.vino_id=v.id AND l.local=$1)`, [local]),
         pool.query('SELECT vino_id, local FROM vino_locales WHERE local=$1', [local]),
+        pool.query('SELECT vino_id, local, ubicaciones FROM vino_ubicaciones WHERE local=$1', [local]).catch(() => ({ rows: [] })),
         // stock de la nube sin contar lo que subió el propio local (eso el local ya lo tiene)
         pool.query('SELECT vino_id, COALESCE(SUM(cantidad),0) AS stock FROM vino_movimientos WHERE local=$1 AND NOT (id >= $2 AND id < $3) GROUP BY vino_id', [local, off, off + RANGO]),
       ]);
-      const out = { config: cfg.rows, usuarios: us.rows, productos: pr.rows, mesas: ms.rows, vinos: vs.rows, vino_locales: vl.rows, stock: st.rows, hora: new Date().toISOString() };
+      const out = { config: cfg.rows, usuarios: us.rows, productos: pr.rows, mesas: ms.rows, vinos: vs.rows, vino_locales: vl.rows, ubicaciones: ub.rows, stock: st.rows, hora: new Date().toISOString() };
       if (req.query.inicial) {
         // para arrancar: numeración de turnos y comandas, y las copas que quedaron abiertas
         const [t, c, cp] = await Promise.all([
@@ -246,6 +247,7 @@ function iniciarLocal(pool, { local, nube, token, log = console }) {
       for (const c of d.config) await client.query('INSERT INTO caja_config (clave, valor) VALUES ($1,$2) ON CONFLICT (clave) DO UPDATE SET valor=EXCLUDED.valor', [c.clave, JSON.stringify(c.valor)]);
       for (const v of d.vinos) await upsert(client, cols, 'vinos', ['id'], v);
       for (const v of d.vino_locales) await upsert(client, cols, 'vino_locales', ['vino_id', 'local'], v);
+      for (const u of d.ubicaciones || []) await upsert(client, cols, 'vino_ubicaciones', ['vino_id', 'local'], u);
       for (const u of d.usuarios) await upsert(client, cols, 'caja_usuarios', ['id'], u);
       for (const p of d.productos) await upsert(client, cols, 'caja_productos', ['id'], p);
       for (const m of d.mesas) await upsert(client, cols, 'caja_mesas', ['id'], m);

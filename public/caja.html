@@ -39,6 +39,8 @@ header nav button.on{background:#F6F3EE;color:var(--ink)}
 .prod:hover:not(:disabled){border-color:var(--wine)}.prod .n{font-weight:600;font-size:14px;line-height:1.25}.prod .d{font-size:12px;color:var(--mut)}
 .tag{font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;white-space:nowrap}.tag.barra{background:var(--wineL);color:#5A1526}.tag.cocina{background:var(--okL);color:var(--ok)}
 .stock{font-size:11px;font-weight:700}.stock.low{color:var(--bad)}
+.ubic{font-size:11px;font-weight:600;color:#4F6B7E;text-decoration:underline;cursor:pointer;margin-left:6px}
+.ubicl{font-size:11px;color:#4F6B7E;font-weight:600;line-height:1.3}
 .line{display:flex;flex-direction:column;gap:6px;padding-bottom:8px;border-bottom:1px solid #F1ECE6}
 .qty{width:32px;height:32px;border-radius:8px;border:1px solid #DDD5CC;background:#fff;font-size:16px;color:var(--ink)}
 .modal{position:fixed;inset:0;background:rgba(30,26,26,.55);display:flex;align-items:center;justify-content:center;padding:16px;z-index:5;overflow-y:auto}
@@ -268,7 +270,7 @@ function itemsCarta() {
     out.push({ grupo: 'Vinos', sub: '', tipo: 'vino_botella', id: v.id, nombre: nom,
       det: [v.varietal, v.region && titulo(v.region), v.bodega].filter(Boolean).join(' · '), vzTxt: titulo(v.region), vcTxt: titulo(v.varietal), precio: esCopa(U.sel) ? 0 : v.precio_botella, destino: 'barra',
       vt: nrm(v.tipo), vz: v.region ? nrm(v.region) : '', vc: v.varietal ? nrm(v.varietal) : '',
-      ok: v.botella_ok, stock: v.botella_ok ? 'Quedan ' + v.stock : 'Agotado', low: !v.botella_ok || v.stock <= 2 });
+      ok: v.botella_ok, stock: v.botella_ok ? 'Quedan ' + v.stock : 'Agotado', low: !v.botella_ok || v.stock <= 2, ubic: v.ubicaciones || [] });
   });
   if (!esCopa(U.sel)) S.carta.productos.forEach((p) => out.push({ grupo: grupoDe(p), sub: p.categoria, tipo: 'producto', id: p.id, nombre: p.nombre, det: '', precio: p.precio, destino: p.destino, ok: true }));
   return out;
@@ -318,7 +320,8 @@ function vCarta() {
       <nav class="cats scroll" data-scroll="cats">${grupos.map((c) => `<button class="${!q && U.cat === c ? 'on' : ''}" onclick="elegirGrupo('${esc(c)}')">${esc(c)}</button>`).join('')}</nav>
       <div class="pcol">${q ? '' : filtros}
       <div class="prods scroll" data-scroll="prods-${esc(q ? 'q' : U.cat + U.sub + U.vt + U.vz + U.vc)}">${lista.map((i) => `<button class="prod" ${i.ok ? '' : 'disabled'} onclick="agregar('${i.tipo}',${i.id})">
-        <span style="display:flex;flex-direction:column;gap:2px"><span class="n">${esc(i.nombre)}</span>${i.det ? `<span class="d">${esc(i.det)}</span>` : ''}${i.stock ? `<span class="stock ${i.low ? 'low' : ''}">${esc(i.stock)}</span>` : ''}</span>
+        <span style="display:flex;flex-direction:column;gap:2px"><span class="n">${esc(i.nombre)}</span>${i.det ? `<span class="d">${esc(i.det)}</span>` : ''}${i.stock ? `<span><span class="stock ${i.low ? 'low' : ''}">${esc(i.stock)}</span>${i.ok && i.tipo === 'vino_botella' ? `<span class="ubic" role="button" onclick="event.stopPropagation();U.ubic=U.ubic===${i.id}?null:${i.id};render()">${U.ubic === i.id ? 'Ocultar' : 'Ver ubicación'}</span>` : ''}</span>` : ''}
+        ${U.ubic === i.id && i.tipo === 'vino_botella' ? `<span class="ubicl">${i.ubic.length ? i.ubic.map(([u, n]) => esc(titulo(u)) + ': ' + n).join(' · ') : 'La planilla de stock no tiene la ubicación'}</span>` : ''}</span>
         <span style="display:flex;width:100%;justify-content:space-between;align-items:center"><b>${money(i.precio)}</b><span class="tag ${i.destino}">${SECT[i.destino]}</span></span></button>`).join('') || '<p class="note">Sin productos.</p>'}</div></div>
     </div>
   </section>`;
@@ -583,6 +586,10 @@ function vConfig() {
     <section class="card" style="max-width:720px;gap:10px"><h2 class="h2">Servidor en el local</h2>
       <p class="note" style="margin:0">Un local con servidor propio sigue funcionando sin internet: la caja corre en su PC principal y sube todo a la nube cuando vuelve la conexión. Mientras tanto, acá se ve todo pero no se opera. Si la PC del local se rompe, tocá <b>Volver a la nube</b> y la caja de ese local se usa desde acá (lo que no llegó a subir queda en la PC del local).</p>
       ${A.locales.map((l) => { const on = (c.modo_local || []).includes(l); return `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px"><b style="flex:1">${l}</b><span style="font-size:12px">${on ? 'Funciona con el servidor del local' : 'Funciona desde la nube'}</span>${on ? `<button class="btn2" onclick="volverNube('${l}')">Volver a la nube</button>` : ''}</div>`; }).join('')}
+    </section>
+    <section class="card" style="max-width:720px;gap:10px"><h2 class="h2">Carta del QR según el stock</h2>
+      <p class="note" style="margin:0">Con esto activado, la carta que escanea el cliente muestra solo los vinos que tienen stock en ese local: cuando se vende la última botella desaparece, y si un vino que no estaba vuelve a tener stock aparece solo. Activalo cuando el stock cargado sea el real.</p>
+      ${A.locales.map((l) => { const on = (c.carta_sigue_stock || []).includes(l); return `<label style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px"><input type="checkbox" ${on ? 'checked' : ''} onchange="cartaStock('${l}',this.checked)"><b style="flex:1">${l}</b><span style="font-size:12px">${on ? 'La carta sigue el stock' : 'La carta muestra lo de siempre'}</span></label>`; }).join('')}
     </section>`;
   }
   return `<div class="wrap"><nav class="card" style="flex:1 1 200px;max-width:240px;padding:8px;gap:2px">${tabs.map(([k, l]) => `<button class="btn2" style="border:0;text-align:left;min-height:42px;background:${U.adminTab === k ? 'var(--wineL)' : 'transparent'};color:${U.adminTab === k ? '#5A1526' : 'var(--ink)'}" onclick="U.adminTab='${k}';U.edProd=null;U.reportes=null;render()">${l}</button>`).join('')}</nav>
@@ -594,6 +601,10 @@ async function guardarProd() {
 }
 async function aumento() { try { const r = await api('/admin/productos/aumento', { body: { categoria: $('#auC').value || null, porcentaje: num($('#auP').value), redondear: $('#auR').checked } }); toast('Aumento aplicado a ' + r.productos + ' productos'); await cargarAdmin(); await cargar(); } catch (e) { toast(e.message); } }
 async function guardarUsuario() { try { await api('/admin/usuarios', { body: { nombre: $('#uN').value, login: $('#uL').value, local: $('#uLo').value, rol: $('#uR').value, password: $('#uP').value } }); toast('Usuario guardado'); await cargarAdmin(); } catch (e) { toast(e.message); } }
+async function cartaStock(l, on) {
+  const lista = (A.config.carta_sigue_stock || []).filter((x) => x !== l).concat(on ? [l] : []);
+  try { await api('/admin/config', { method: 'PUT', body: { carta_sigue_stock: lista } }); toast(on ? `La carta de ${l} ahora sigue el stock` : `La carta de ${l} vuelve a mostrar lo de siempre`); await cargarAdmin(); } catch (e) { toast(e.message); }
+}
 async function volverNube(l) {
   if (!confirm(`¿Pasar la caja de ${l} a la nube? Usalo solo si la PC del local no funciona: desde ese momento se opera desde acá.`)) return;
   try { await api('/admin/config', { method: 'PUT', body: { modo_local: (A.config.modo_local || []).filter((x) => x !== l) } }); toast(l + ' vuelve a funcionar desde la nube'); await cargarAdmin(); await cargar(); } catch (e) { toast(e.message); }

@@ -166,6 +166,11 @@ module.exports = function montarCaja(app, pool, h) {
         id SERIAL PRIMARY KEY, turno_id INTEGER NOT NULL REFERENCES caja_turnos(id), tipo TEXT NOT NULL, detalle TEXT,
         medio TEXT NOT NULL DEFAULT 'Efectivo', monto NUMERIC NOT NULL, usuario TEXT, created_at TIMESTAMPTZ DEFAULT now()
       );
+      -- dónde está cada vino según la planilla de stock (la llena la nube cada 15 min; el local la baja)
+      CREATE TABLE IF NOT EXISTS vino_ubicaciones (
+        vino_id INTEGER NOT NULL, local TEXT NOT NULL, ubicaciones JSONB, actualizado TIMESTAMPTZ DEFAULT now(),
+        PRIMARY KEY (vino_id, local)
+      );
       CREATE TABLE IF NOT EXISTS caja_copas_abiertas (
         local TEXT NOT NULL, vino_id INTEGER NOT NULL REFERENCES vinos(id) ON DELETE CASCADE, copas INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (local, vino_id)
@@ -363,7 +368,8 @@ module.exports = function montarCaja(app, pool, h) {
   async function carta(db, local) {
     const [vinos, prods, copas] = await Promise.all([
       db.query(`SELECT v.id, v.nombre, v.varietal, v.bodega, v.tipo, v.region, v.costo, v.precio_botella, v.precio_copa, v.copas_por_botella,
-                       COALESCE((SELECT SUM(m.cantidad) FROM vino_movimientos m WHERE m.vino_id=v.id AND m.local=$1),0) AS stock
+                       COALESCE((SELECT SUM(m.cantidad) FROM vino_movimientos m WHERE m.vino_id=v.id AND m.local=$1),0) AS stock,
+                       (SELECT u.ubicaciones FROM vino_ubicaciones u WHERE u.vino_id=v.id AND u.local=$1) AS ubicaciones
                 FROM vinos v JOIN vino_locales vl ON vl.vino_id=v.id AND vl.local=$1
                 WHERE v.activo ORDER BY v.tipo, v.nombre`, [local]),
       db.query('SELECT * FROM caja_productos WHERE activo AND (local IS NULL OR local=$1) ORDER BY categoria, orden, nombre', [local]),
@@ -375,6 +381,7 @@ module.exports = function montarCaja(app, pool, h) {
         const stock = num(v.stock), copasAb = abiertas.get(v.id) || 0;
         return {
           id: v.id, nombre: v.nombre, varietal: v.varietal, bodega: v.bodega, tipo: v.tipo, region: v.region || null,
+          ubicaciones: Array.isArray(v.ubicaciones) ? v.ubicaciones : [],
           precio_botella: num(v.precio_botella), precio_copa: num(v.precio_copa), copas_por_botella: num(v.copas_por_botella) || 5,
           stock, copas_abiertas: copasAb,
           // sin botellas no se puede comandar: la botella necesita stock; la copa, una botella abierta o stock para abrir otra
@@ -970,10 +977,11 @@ module.exports = function montarCaja(app, pool, h) {
     } catch (err) { err500(res, err, 'Error al cargar la configuración'); }
   });
   app.put('/api/caja/admin/config', requireCajaAdmin, async (req, res) => {
-    const permitidas = ['comision_tarjeta', 'servicio_mesa', 'mozos', 'cambio_sugerido', 'emails_cierre', 'envio_auto', 'socios', 'turnos', 'traslados_desde', 'modo_local'];
+    const permitidas = ['comision_tarjeta', 'servicio_mesa', 'mozos', 'cambio_sugerido', 'emails_cierre', 'envio_auto', 'socios', 'turnos', 'traslados_desde', 'modo_local', 'carta_sigue_stock'];
     try {
       for (const [k, v] of Object.entries(req.body || {})) {
         if (!permitidas.includes(k)) continue;
+        if (k === 'carta_sigue_stock' && (!Array.isArray(v) || v.some((x) => !LOCALES.includes(x)))) return res.status(400).json({ error: 'Local inválido' });
         if (k === 'modo_local' && (!Array.isArray(v) || v.some((x) => !LOCALES.includes(x)))) return res.status(400).json({ error: 'Local inválido' });
         if (k === 'emails_cierre' && (!Array.isArray(v) || v.some((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)))) return res.status(400).json({ error: 'Revisá los mails' });
         await pool.query('INSERT INTO caja_config (clave, valor) VALUES ($1,$2) ON CONFLICT (clave) DO UPDATE SET valor=EXCLUDED.valor', [k, JSON.stringify(v)]);
@@ -1123,6 +1131,25 @@ module.exports = function montarCaja(app, pool, h) {
 
   // ---------- página ----------
   app.get(['/caja', '/caja/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'caja.html')));
+
+  // carta del QR (vinitorosario.com/carta y /wheelwright/carta): qué vinos tienen stock en cada local.
+  // Público, sin costos ni cantidades: solo disponible sí/no. Si el local no tiene activado "la carta sigue el stock",
+  // responde activo:false y la carta muestra lo de siempre.
+  if (!MODO_LOCAL) {
+    app.get('/api/public/carta-stock/:local', async (req, res) => {
+      const local = LOCALES.find((l) => l.toLowerCase() === String(req.params.local).toLowerCase());
+      if (!local) return res.status(404).json({ error: 'Local inválido' });
+      try {
+        const cfg = await config();
+        if (!(cfg.carta_sigue_stock || []).includes(local)) return res.json({ local, activo: false, vinos: [] });
+        const r = await pool.query(`SELECT v.tipo, v.nombre, v.varietal, v.bodega,
+            COALESCE((SELECT SUM(m.cantidad) FROM vino_movimientos m WHERE m.vino_id=v.id AND m.local=$1),0) AS stock
+          FROM vinos v JOIN vino_locales vl ON vl.vino_id=v.id AND vl.local=$1`, [local]);
+        res.set('Cache-Control', 'public, max-age=30');
+        res.json({ local, activo: true, vinos: r.rows.map((v) => ({ tipo: v.tipo, etiqueta: v.nombre, cepa: v.varietal, bodega: v.bodega, disponible: num(v.stock) >= 1 })) });
+      } catch (err) { err500(res, err, 'Error'); }
+    });
+  }
 
   // sincronización con los servidores de los locales
   if (!MODO_LOCAL) require('./caja-sync').montarNube(app, pool, { config, reporteDeCierre, LOCALES, listo });

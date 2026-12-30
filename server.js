@@ -1782,6 +1782,48 @@ app.get(['/stock', '/stock/'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'stock.html'));
 });
 
+// ---------- Ubicación de cada vino según la planilla de stock (la caja muestra "Ver ubicación") ----------
+// Cada 15 minutos lee las columnas de ubicación (INGRESO, HELADERA, DEPÓSITO...) de la planilla de stock de cada local
+// y guarda, por vino, dónde hay botellas. Los servidores de los locales la bajan con la sincronización.
+async function refrescarUbicaciones() {
+  for (const local of LOCALES_VINO) {
+    try {
+      const { filas, h, cols } = await hojaStock(local);
+      if (!cols.ubic.length) continue;
+      const vr = await pool.query('SELECT id, nombre, varietal, bodega, tipo, clave, claves_ant FROM vinos');
+      const R = resolvedorVinos(vr.rows);
+      const rows = [];
+      for (let i = h + 1; i < filas.length; i++) {
+        const f = filas[i] || [];
+        const r = { sku: celda(f, cols.sku).toUpperCase(), tipo: celda(f, cols.tipo), etiqueta: celda(f, cols.etiqueta), cepa: celda(f, cols.cepa), bodega: celda(f, cols.bodega), f };
+        if (r.etiqueta || r.sku) rows.push(r);
+      }
+      marcarSkuUnicos(rows);
+      const porVino = new Map();
+      for (const r of rows) {
+        const v = R.resolver(r);
+        if (!v) continue;
+        const acc = porVino.get(v.id) || new Map();
+        for (const u of cols.ubic) { const n = cant(r.f[u.k]); if (n) acc.set(u.nombre, (acc.get(u.nombre) || 0) + n); }
+        porVino.set(v.id, acc);
+      }
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('DELETE FROM vino_ubicaciones WHERE local=$1', [local]);
+        for (const [id, acc] of porVino) {
+          const lista = [...acc.entries()].filter(([, n]) => n > 0);
+          if (lista.length) await client.query('INSERT INTO vino_ubicaciones (vino_id, local, ubicaciones) VALUES ($1,$2,$3)', [id, local, JSON.stringify(lista)]);
+        }
+        await client.query('COMMIT');
+      } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+    } catch (err) {
+      if (!/No hay planilla|credencial|GOOGLE/i.test(err.message || '')) console.error(`Ubicaciones ${local}:`, err.message);
+    }
+  }
+}
+setTimeout(() => { refrescarUbicaciones(); setInterval(refrescarUbicaciones, 15 * 60 * 1000); }, 45 * 1000);
+
 // ---------- Estáticos ----------
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('*', (req, res) => {
