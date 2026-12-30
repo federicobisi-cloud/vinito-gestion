@@ -12,7 +12,7 @@
 #   5. Abre el puerto 3000 en el firewall para la PC de mozos (red del local)
 #   6. Pasa el agente de impresión al servidor del local
 #   7. Acceso directo "Caja Vinito" en el escritorio apuntando al servidor del local
-#   8. Deja en el escritorio "token-para-railway.txt": su contenido va en la variable CAJA_SYNC_TOKEN de Railway
+#   8. Deja en el escritorio "token-para-railway.txt": su contenido va en la variable CAJA_SYNC_TOKEN_<LOCAL> de Railway
 # =====================================================================
 param(
   [Parameter(Mandatory = $true)][ValidateSet('Wheelwright', 'Pichincha')][string]$Local,
@@ -204,6 +204,6 @@ Write-Host " PC de mozos:   http://$($env:COMPUTERNAME):3000/caja   (o http://$(
 if ($estado) { Write-Host " Conexión con la nube: $(if ($estado.online) { 'OK' } else { $estado.error })" }
 if ($envNuevo) {
   Write-Host ' Falta: copiar el contenido de token-para-railway.txt (escritorio)'
-  Write-Host '        en la variable CAJA_SYNC_TOKEN de Railway y hacer Deploy.'
+  Write-Host "        en la variable CAJA_SYNC_TOKEN_$($Local.ToUpperCase()) de Railway y hacer Deploy."
 }
 Write-Host '=========================================================' -ForegroundColor Green

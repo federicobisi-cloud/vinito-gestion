@@ -33,9 +33,12 @@ const TABLAS_PUSH = {
 };
 const CON_LOCAL = ['caja_turnos', 'caja_mesas', 'caja_cuentas', 'caja_copas_abiertas', 'vino_movimientos'];
 
-function tokenOk(req) {
-  const t = process.env.CAJA_SYNC_TOKEN || '';
-  return t.length >= 24 && req.get('x-caja-sync') === t;
+// cada local puede tener su propia clave (CAJA_SYNC_TOKEN_WHEELWRIGHT, CAJA_SYNC_TOKEN_PICHINCHA);
+// CAJA_SYNC_TOKEN sirve como clave común (la que se cargó primero, para Wheelwright)
+function tokenOk(req, local) {
+  const dado = req.get('x-caja-sync') || '';
+  return [process.env['CAJA_SYNC_TOKEN_' + String(local || '').toUpperCase()], process.env.CAJA_SYNC_TOKEN]
+    .some((t) => t && t.length >= 24 && dado.length === t.length && require('crypto').timingSafeEqual(Buffer.from(dado), Buffer.from(t)));
 }
 
 // columnas reales de cada tabla (para armar los INSERT sin confiar en lo que llega)
@@ -68,9 +71,9 @@ function montarNube(app, pool, d) {
   const listo = Promise.resolve(d.listo).then(() => pool.query('ALTER TABLE caja_reportes ADD COLUMN IF NOT EXISTS desde_local BOOLEAN DEFAULT false')).catch((e) => console.error('sync:', e.message));
 
   function requireSync(req, res, next) {
-    if (!tokenOk(req)) return res.status(401).json({ error: 'Token de sincronización inválido' });
     const local = req.query.local || (req.body || {}).local;
     if (!LOCALES.includes(local) || !OFFSET[local]) return res.status(400).json({ error: 'Local inválido' });
+    if (!tokenOk(req, local)) return res.status(401).json({ error: 'Token de sincronización inválido' });
     req.syncLocal = local;
     next();
   }
