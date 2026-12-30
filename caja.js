@@ -319,15 +319,22 @@ module.exports = function montarCaja(app, pool, h) {
     });
   }
 
+  const fallasLogin = new Map();   // intentos fallidos por usuario (el PIN de los mozos es corto)
   app.post('/api/caja/login', async (req, res) => {
     await listo;
     const { local, login, password } = req.body || {};
     if (!LOCALES.includes(local)) return res.status(400).json({ error: 'Elegí el local' });
     if (MODO_LOCAL && local !== MODO_LOCAL) return res.status(400).json({ error: `Esta PC es la caja de ${MODO_LOCAL}` });
+    const clave = local + '|' + String(login || '').trim().toLowerCase();
+    const fallas = (fallasLogin.get(clave) || []).filter((t) => Date.now() - t < 60000);
+    if (fallas.length >= 5) return res.status(429).json({ error: 'Demasiados intentos con este usuario: esperá un minuto' });
     try {
       const r = await pool.query('SELECT * FROM caja_usuarios WHERE lower(login)=lower($1) AND local=$2 AND activo', [String(login || '').trim(), local]);
       const u = r.rows[0];
-      if (!u || !checkPass(password, u.pass_hash)) return res.status(401).json({ error: 'Usuario o contraseña incorrectos para este local' });
+      if (!u || !checkPass(password, u.pass_hash)) { fallas.push(Date.now()); fallasLogin.set(clave, fallas); return res.status(401).json({ error: u && u.rol === 'mozo' ? 'PIN incorrecto' : 'Usuario o contraseña incorrectos para este local' }); }
+      fallasLogin.delete(clave);
+      // cada local se opera solo desde sus PCs: si el local tiene su servidor, en la nube solo entra el admin
+      if (!MODO_LOCAL && u.rol !== 'admin' && ((await config()).modo_local || []).includes(local)) return res.status(403).json({ error: `La caja de ${local} se abre solo desde las PCs de ${local}` });
       req.session.caja = { id: u.id, nombre: u.nombre, local: u.local, rol: u.rol };
       res.json({ usuario: req.session.caja });
     } catch (err) { err500(res, err, 'Error al ingresar'); }
@@ -1138,7 +1145,10 @@ module.exports = function montarCaja(app, pool, h) {
   });
   app.post('/api/caja/admin/usuarios', requireCajaAdmin, async (req, res) => {
     const { nombre, login, local, rol, password } = req.body || {};
-    if (!nombre || !login || !LOCALES.includes(local) || !password || String(password).length < 6) return res.status(400).json({ error: 'Completá nombre, usuario, local y una contraseña de al menos 6 caracteres' });
+    if (!nombre || !login || !LOCALES.includes(local) || !password) return res.status(400).json({ error: 'Completá nombre, usuario, local y contraseña' });
+    // los mozos entran con un PIN de 4 números; encargado y admin, con una contraseña de al menos 6 caracteres
+    if (rol === 'mozo' && !/^\d{4}$/.test(String(password))) return res.status(400).json({ error: 'El PIN del mozo tiene que ser de 4 números' });
+    if (rol !== 'mozo' && String(password).length < 6) return res.status(400).json({ error: 'La contraseña tiene que tener al menos 6 caracteres' });
     try {
       await pool.query(`INSERT INTO caja_usuarios (nombre, login, local, rol, pass_hash) VALUES ($1,$2,$3,$4,$5)
         ON CONFLICT (login, local) DO UPDATE SET nombre=EXCLUDED.nombre, rol=EXCLUDED.rol, pass_hash=EXCLUDED.pass_hash, activo=true`,

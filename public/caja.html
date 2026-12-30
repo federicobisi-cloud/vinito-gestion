@@ -165,13 +165,14 @@ function vLogin() {
       <div><span class="logo" style="color:var(--wine)">vinito</span> <span class="mut">Caja${ACC.local ? ' · ' + esc(ACC.local) : ''}</span></div>
       <h1 style="margin:0;font-size:20px">Ingresá con tu usuario</h1>
       ${ACC.local ? `<input type="hidden" id="lLocal" value="${esc(ACC.local)}">` : `<label class="lbl">Local<select class="fld" id="lLocal"><option>Wheelwright</option><option>Pichincha</option></select></label>`}
-      ${conLista ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px">${ACC.usuarios.map((u) => `<button type="button" class="pill ${ACC.user === u.login ? 'onw' : ''}" style="min-height:60px;border-radius:12px;font-size:15px" onclick="elegirUsuario('${esc(u.login)}')">${esc(u.nombre)}<br><small style="font-weight:500;opacity:.8">${u.rol === 'mozo' ? 'Mozo' : 'Encargado'}</small></button>`).join('')}</div>
+      ${conLista ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px">${ACC.usuarios.map((u) => `<button type="button" class="pill ${ACC.user === u.login ? 'onw' : ''}" style="min-height:60px;border-radius:12px;font-size:15px" onclick="elegirUsuario('${esc(u.login)}')">${esc(u.nombre)}<br><small style="font-weight:500;opacity:.8">${u.rol === 'mozo' ? 'Mozo' : 'Encargado'}</small></button>`).join('')}</div>
         <input type="hidden" id="lUser" value="${esc(ACC.user)}">`
       : `<label class="lbl">Usuario<input class="fld" id="lUser" autocomplete="username"></label>`}
-      <label class="lbl">Contraseña<input class="fld" id="lPass" type="password" autocomplete="current-password" ${conLista && !ACC.user ? 'disabled placeholder="Tocá tu usuario"' : ''}></label>
+      ${(() => { const pin = (ACC.usuarios.find((u) => u.login === ACC.user) || {}).rol === 'mozo';
+        return `<label class="lbl">${pin ? 'PIN' : 'Contraseña'}<input class="fld" id="lPass" type="password" autocomplete="${pin ? 'off' : 'current-password'}" ${pin ? 'inputmode="numeric" oninput="if(/^\\d{4}$/.test(this.value))login(event)" style="font-size:24px;letter-spacing:10px;text-align:center"' : ''} ${conLista && !ACC.user ? 'disabled placeholder="Tocá tu usuario"' : ''}></label>`; })()}
       <div id="lErr"></div>
       <button class="btn w big" type="submit" ${conLista && !ACC.user ? 'disabled' : ''}>Ingresar</button>
-      <p class="note">${conLista ? 'Tocá tu usuario y escribí tu contraseña. Para salir, apretá Esc.' : 'Cada local tiene su propio usuario de caja.'}</p></form>
+      <p class="note">${conLista ? 'Tocá tu usuario y escribí tu PIN o contraseña. Para salir, apretá Esc.' : 'Cada local tiene su propio usuario de caja.'}</p></form>
     <form class="card" style="width:100%;max-width:360px;padding:28px;text-align:center" onsubmit="fichar(event)">
       <span class="mut" style="font-weight:600">Reloj del personal</span>
       <b id="relojH" style="font-size:64px;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-1px">${horaAR(Date.now())}</b>
@@ -191,8 +192,11 @@ function elegirUsuario(login) {
   ACC.user = login; render();
   const p = $('#lPass'); if (p) p.focus();
 }
+let entrando = false;
 async function login(e) {
-  e.preventDefault();
+  if (e) e.preventDefault();
+  if (entrando) return;
+  entrando = true; setTimeout(() => { entrando = false; }, 800);
   try { await api('/login', { body: { local: $('#lLocal').value, login: $('#lUser').value, password: $('#lPass').value } }); ACC.user = ''; ACC.reloj = null; await cargar(); }
   catch (err) { $('#lErr').innerHTML = `<div class="alert bad" role="alert">${esc(err.message)}</div>`; const p = $('#lPass'); if (p) { p.value = ''; p.focus(); } }
 }
@@ -618,9 +622,9 @@ function vConfig() {
         <label class="lbl">Nombre<input class="fld" id="uN"></label><label class="lbl">Usuario<input class="fld" id="uL"></label>
         <label class="lbl">Local<select class="fld" id="uLo">${A.locales.map((l) => `<option>${l}</option>`).join('')}</select></label>
         <label class="lbl">Rol<select class="fld" id="uR"><option value="cajero">Encargado (caja principal)</option><option value="mozo">Mozo (PC de mozos)</option><option value="admin">Admin</option></select></label>
-        <label class="lbl">Contraseña<input class="fld" id="uP" type="password" autocomplete="new-password"></label>
+        <label class="lbl">Contraseña (mozos: PIN de 4 números)<input class="fld" id="uP" type="password" autocomplete="new-password"></label>
         <button class="btn" onclick="guardarUsuario()">Guardar usuario</button></div>
-      <p class="note">Si el usuario ya existe en ese local, se le cambia la contraseña.</p></section>`;
+      <p class="note">Si el usuario ya existe en ese local, se le cambia la contraseña. Los mozos entran con un PIN de 4 números; el encargado, con una contraseña de al menos 6 caracteres. Cada local se abre solo desde sus PCs.</p></section>`;
   } else if (U.adminTab === 'personal') {
     body = vPersonal(A);
   } else {
