@@ -478,46 +478,61 @@ const enviar = () => act(() => api('/cuentas/' + cuentaSel().id + '/enviar', { b
 const mover = () => { const to = $('#moverIn').value; if (!to) return; U.mover = false; act(async () => { const r = await api('/cuentas/' + cuentaSel().id + '/mover', { body: { mesa_id: to } }); U.sel = to; U.sector = mesaDe(to).sector; return r; }, (r) => r.unida ? 'Mesas unidas' : 'Mesa movida'); };
 
 // ---------- cobro ----------
-function abrirPago() { const c = cuentaSel(); U.pago = { medio: 'Efectivo', partes: c.pagos.length ? Math.max(2, c.pagos.length + 1) : 1, cub: c.cubiertos || 0, cubOk: !!c.pagos.length, comp: 'B', cuit: '', cupon: '', interno: false, persona: '', monto: '' }; render(); }
-// pago múltiple: el encargado pone el monto de cada pago y ve cuánto falta registrar
+function abrirPago() { const c = cuentaSel(); U.pago = { medio: 'Efectivo', partes: c.pagos.length ? Math.max(2, c.pagos.length + 1) : 1, cub: c.cubiertos || 0, cubOk: !!c.pagos.length, comp: 'B', cuit: '', cupon: '', interno: false, persona: '', monto: '', lineas: [] }; render(); }
+// pago múltiple: en la misma operación el encargado carga cada pago (medio y monto) y ve cuánto falta registrar
 const montoDe = (v) => Math.round(Number(String(v).replace(/\D/g, '')) || 0);
-function montoPago() { const p = U.pago; return p._falta == null ? 0 : (String(p.monto).trim() ? montoDe(p.monto) : p._sug); }
-function actualizarFalta() {
-  const p = U.pago, m = montoPago(), queda = p._falta - m;
-  const g = $('#pagoGrande'); if (g) g.textContent = money(m);
-  const f = $('#pagoFalta'); if (f) { f.textContent = m > p._falta ? 'Es más de lo que falta cobrar (' + money(p._falta) + ')' : queda > 0 ? 'Después de este pago faltan ' + money(queda) : 'Con este pago se completa la mesa'; f.style.color = m > p._falta || !m ? 'var(--bad)' : queda > 0 ? 'var(--amb)' : 'var(--ok)'; }
-  const b = $('#btnPago'); if (b && !p.interno) { b.textContent = queda > 0 ? 'Registrar pago de ' + money(m) : 'Confirmar y emitir'; b.disabled = !pagoListo(); }
+const sumaLineas = () => (U.pago.lineas || []).reduce((a, l) => a + l.monto, 0);
+function restaLineas() { const p = U.pago; return p._falta == null ? 0 : p._falta - sumaLineas(); }
+function montoPago() { const p = U.pago; return String(p.monto).trim() ? montoDe(p.monto) : Math.max(0, restaLineas()); }
+function estadoPago() {
+  const resta = restaLineas(), m = montoPago(), queda = resta - m;
+  if (!m) return ['Poné el monto', 'var(--bad)'];
+  if (m > resta) return ['Es más de lo que falta (' + money(resta) + ')', 'var(--bad)'];
+  return queda > 0 ? ['Faltan ' + money(queda) + ': agregá otro pago', 'var(--amb)'] : ['Con este pago se completa la mesa', 'var(--ok)'];
 }
+function actualizarFalta() {
+  const p = U.pago, [txt, col] = estadoPago(), queda = restaLineas() - montoPago();
+  const f = $('#pagoFalta'); if (f) { f.textContent = txt; f.style.color = col; }
+  const ag = $('#btnAgregar'); if (ag) ag.disabled = !(montoPago() > 0 && queda > 0) || (pideCupon(p.medio) && !String(p.cupon).trim());
+  const b = $('#btnPago'); if (b) b.disabled = !pagoListo();
+}
+function agregarLinea() {
+  const p = U.pago, m = montoPago();
+  if (!(m > 0) || m >= restaLineas()) return;
+  if (pideCupon(p.medio) && !String(p.cupon).trim()) { toast('Cargá el número de cupón'); return; }
+  p.lineas.push({ medio: p.medio, monto: m, cupon: pideCupon(p.medio) ? String(p.cupon).trim() : '' });
+  p.monto = ''; p.cupon = ''; p.medio = 'Efectivo'; render();
+  const i = $('#pagoMonto'); if (i) i.focus();
+}
+function quitarLinea(i) { U.pago.lineas.splice(i, 1); render(); }
 function vPago() {
   const c = cuentaSel(), p = U.pago, m = mesaDe(U.sel);
   const totalPago = p.interno ? c.total - c.servicio : c.total - c.servicio + (S.servicioUnit || 0) * p.cub;
-  const k = c.pagos.length + 1, parte = p.partes > 1 ? (k >= p.partes ? totalPago - c.pagado : Math.round(totalPago / p.partes)) : totalPago - c.pagado;
-  p._falta = totalPago - c.pagado; p._sug = Math.max(0, Math.min(parte, p._falta));
-  const mPago = montoPago(), queda = p._falta - mPago;
+  p._falta = totalPago - c.pagado;
+  const resta = restaLineas(), mPago = montoPago(), queda = resta - mPago, [estTxt, estCol] = estadoPago();
   const precargados = c.cubiertos > 0 && !c.pagos.length;
   // el encargado puede cerrar sin cubiertos; si el mozo los cargó, tiene que confirmarlos o corregirlos
   const listo = p.interno ? !!p.persona : (!precargados || p.cubOk);
   p._base = listo;
   const personas = [...S.socios.map((x) => ['Socio', x]), ...S.personal.map((x) => ['Empleado', x.nombre])];
   return `<div class="modal"><div class="dlg" role="dialog" aria-label="Cobrar">
-    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:22px">${p.interno ? 'Consumo interno · ' : 'Cobrar '}${esc(nombreUI(m, c))}</h2><b id="pagoGrande" style="font-family:'Space Grotesk';font-size:26px">${money(p.interno ? totalPago : mPago)}</b></div>
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:22px">${p.interno ? 'Consumo interno · ' : 'Cobrar '}${esc(nombreUI(m, c))}</h2><b style="font-family:'Space Grotesk';font-size:26px">${money(p.interno ? totalPago : p._falta)}</b></div>
     ${!p.interno && S.servicioUnit && p.cub > 0 ? `<div style="background:var(--bg);padding:8px 12px;border-radius:10px;font-size:13px">Incluye servicio de mesa: ${p.cub} × ${money(S.servicioUnit)} = ${money(S.servicioUnit * p.cub)}</div>` : ''}
     ${c.nc_monto ? `<div style="background:var(--wineL);color:#5A1526;padding:8px 12px;border-radius:10px;font-size:13px">Incluye nota de crédito por ${money(c.nc_monto)} · ${esc(c.nc_motivo || '')}</div>` : ''}
     ${(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto) ? `<div style="background:var(--okL);color:var(--ok);padding:8px 12px;border-radius:10px;font-size:13px">Incluye descuentos por ${money(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto)}</div>` : ''}
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[...S.medios, 'Consumo interno'].map((x) => `<button class="pill ${(x === 'Consumo interno' ? p.interno : !p.interno && p.medio === x) ? 'onw' : ''}" style="border-radius:10px;min-height:48px" ${x === 'Consumo interno' && c.pagos.length ? 'disabled' : ''} onclick="${x === 'Consumo interno' ? 'U.pago.interno=true' : `U.pago.interno=false;U.pago.medio='${x}'`};render()">${x}</button>`).join('')}</div>
-    ${!p.interno && pideCupon(p.medio) ? `<label class="lbl">Número de cupón (${esc(p.medio)})<input class="fld" id="pagoCupon" inputmode="numeric" placeholder="Nº de cupón o de operación" value="${esc(p.cupon)}" oninput="U.pago.cupon=this.value;$('#btnPago').disabled=!pagoListo()"></label>` : ''}
+    ${!p.interno && pideCupon(p.medio) ? `<label class="lbl">Número de cupón (${esc(p.medio)})<input class="fld" id="pagoCupon" inputmode="numeric" placeholder="Nº de cupón o de operación" value="${esc(p.cupon)}" oninput="U.pago.cupon=this.value;actualizarFalta()"></label>` : ''}
     ${p.interno ? `<label class="lbl">¿Quién consume?<select class="fld" onchange="U.pago.persona=this.value;render()"><option value="">Elegí socio o empleado</option>${personas.map(([t, n]) => `<option value="${esc(t + '|' + n)}" ${p.persona === t + '|' + n ? 'selected' : ''}>${esc(n)} · ${t}</option>`).join('')}</select></label>
       <div class="note" style="background:var(--bg);padding:10px;border-radius:10px">No suma a las ventas ni entra a la caja. Queda en el reporte de los socios a precio de carta.</div>` : `
     <div style="display:flex;flex-direction:column;gap:8px;background:var(--bg);border-radius:10px;padding:10px">
       <div class="row-between"><b style="font-size:13px">Total de la mesa</b><b>${money(totalPago)}</b></div>
-      ${c.pagos.map((x, i) => `<div class="row-between" style="font-size:13px"><span class="mut">Pago ${i + 1} · ${esc(x.medio)}</span><span>− ${money(x.monto)}</span></div>`).join('')}
-      ${c.pagos.length ? `<div class="row-between" style="font-size:13px"><b>Falta cobrar</b><b style="color:var(--amb)">${money(p._falta)}</b></div>` : ''}
-      <label class="lbl">Monto de este pago (${esc(p.medio)})<input class="fld" id="pagoMonto" inputmode="numeric" style="font-size:20px;font-weight:700" placeholder="${p._sug}" value="${esc(p.monto)}" oninput="U.pago.monto=this.value;actualizarFalta()"></label>
-      <b id="pagoFalta" style="font-size:13px;color:${mPago > p._falta || !mPago ? 'var(--bad)' : queda > 0 ? 'var(--amb)' : 'var(--ok)'}">${mPago > p._falta ? 'Es más de lo que falta cobrar (' + money(p._falta) + ')' : queda > 0 ? 'Después de este pago faltan ' + money(queda) : 'Con este pago se completa la mesa'}</b>
-      <span class="note">Si pagan con varios medios, poné cuánto paga con este y confirmá; después elegís el otro medio para lo que falta.</span></div>
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--bg);border-radius:10px;padding:10px">
-      <span style="display:flex;flex-direction:column"><b style="font-size:13px">Dividir en partes iguales</b><span class="note">${p.partes > 1 ? `Parte ${k} de ${p.partes} · total ${money(totalPago)}${c.pagado ? ' · ya cobrado ' + money(c.pagado) : ''}` : 'Paga uno solo. Subí el número para dividir.'}</span></span>
-      <span style="display:flex;align-items:center;gap:6px"><button class="qty" aria-label="Menos partes" onclick="U.pago.partes=Math.max(${Math.max(1, k)},U.pago.partes-1);U.pago.monto='';render()">−</button><b>${p.partes}</b><button class="qty" aria-label="Más partes" onclick="U.pago.partes=Math.min(10,U.pago.partes+1);U.pago.monto='';render()">+</button></span></div>
+      ${c.pagos.map((x) => `<div class="row-between" style="font-size:13px"><span class="mut">Ya cobrado · ${esc(x.medio)}</span><span>− ${money(x.monto)}</span></div>`).join('')}
+      ${p.lineas.map((x, i) => `<div class="row-between" style="font-size:14px;background:#fff;border-radius:8px;padding:6px 10px"><span><b>${esc(x.medio)}</b>${x.cupon ? ` <span class="mut">· cupón ${esc(x.cupon)}</span>` : ''}</span><span style="display:flex;gap:10px;align-items:center"><b>${money(x.monto)}</b><button class="mini" aria-label="Quitar pago" onclick="quitarLinea(${i})">✕</button></span></div>`).join('')}
+      ${p.lineas.length || c.pagos.length ? `<div class="row-between" style="font-size:13px"><b>Falta registrar</b><b style="color:var(--amb)">${money(resta)}</b></div>` : ''}
+      <label class="lbl">${p.lineas.length ? 'Otro pago' : 'Monto'} con ${esc(p.medio)}<input class="fld" id="pagoMonto" inputmode="numeric" style="font-size:20px;font-weight:700" placeholder="${Math.max(0, resta)}" value="${esc(p.monto)}" oninput="U.pago.monto=this.value;actualizarFalta()" onkeydown="if(event.key==='Enter'){event.preventDefault();if(!$('#btnAgregar').disabled)agregarLinea()}"></label>
+      <div class="row-between" style="gap:8px"><b id="pagoFalta" style="font-size:13px;color:${estCol}">${estTxt}</b>
+      <button class="btn2" id="btnAgregar" ${mPago > 0 && queda > 0 && (!pideCupon(p.medio) || String(p.cupon).trim()) ? '' : 'disabled'} onclick="agregarLinea()">+ Agregar este pago</button></div>
+      <span class="note">Si pagan con varios medios: elegí el medio, poné el monto y tocá <b>Agregar este pago</b>. El último va por lo que falta.</span></div>
     <div style="display:flex;flex-direction:column;gap:8px"><b style="font-size:13px" class="mut">Cubiertos</b>
       ${precargados ? `<div class="alert amb" role="alert">El mozo cargó ${c.cubiertos} ${c.cubiertos === 1 ? 'cubierto' : 'cubiertos'}. ¿Es correcto?</div>` : ''}
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="qty" style="width:48px;height:48px" aria-label="Restar cubierto" onclick="U.pago.cub=Math.max(0,U.pago.cub-1);U.pago.cubOk=true;render()">−</button>
@@ -529,11 +544,11 @@ function vPago() {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['B', 'Ticket B', 'Consumidor final'], ['A', 'Factura A', 'Con CUIT']].map(([v, l, d]) => `<button class="pill ${p.comp === v ? 'on' : ''}" style="border-radius:10px;min-height:54px" onclick="U.pago.comp='${v}';render()">${l}<br><small>${d}</small></button>`).join('')}</div>
     ${p.comp === 'A' ? `<label class="lbl">CUIT del cliente<input class="fld" placeholder="30-00000000-0" value="${esc(p.cuit)}" onchange="U.pago.cuit=this.value"></label>` : ''}`}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn big" style="background:#fff;color:var(--ink);border:1.5px solid #DDD5CC" onclick="U.pago=null;render()">Cancelar</button>
-    <button class="btn w big" id="btnPago" ${pagoListo() ? '' : 'disabled'} onclick="confirmarPago()">${p.interno ? 'Registrar consumo interno' : queda > 0 ? 'Registrar pago de ' + money(mPago) : 'Confirmar y emitir'}</button></div>
+    <button class="btn w big" id="btnPago" ${pagoListo() ? '' : 'disabled'} onclick="confirmarPago()">${p.interno ? 'Registrar consumo interno' : p.lineas.length ? `Confirmar ${p.lineas.length + 1} pagos y emitir` : 'Confirmar y emitir'}</button></div>
   </div></div>`;
 }
 function pideCupon(medio) { return (S.mediosCupon || []).includes(medio); }
-function pagoListo() { const p = U.pago; if (!p || !p._base) return false; if (p.interno) return true; const m = montoPago(); return m > 0 && m <= p._falta && (!pideCupon(p.medio) || String(p.cupon).trim().length > 0); }
+function pagoListo() { const p = U.pago; if (!p || !p._base) return false; if (p.interno) return true; const m = montoPago(); return m > 0 && m === restaLineas() && (!pideCupon(p.medio) || String(p.cupon).trim().length > 0); }
 async function confirmarPago() {
   const c = cuentaSel(), p = U.pago;
   try {
@@ -542,9 +557,10 @@ async function confirmarPago() {
       await api('/cuentas/' + c.id + '/interno', { body: { tipo, persona } });
       U.pago = null; toast('Consumo interno de ' + persona + ' registrado');
     } else {
-      const r = await api('/cuentas/' + c.id + '/pagar', { body: { medio: p.medio, partes: p.partes, monto: montoPago(), cubiertos: p.cub, comprobante: p.comp, cuit: p.cuit, cupon: p.cupon } });
-      if (r.cerrada) { U.pago = null; toast(mesaDe(U.sel).nombre + ' cobrada: ' + money(r.total) + (r.parte > 1 ? ' en ' + r.parte + ' pagos' : ' · ' + p.medio)); }
-      else { toast(`Pago ${r.parte} registrado: ${money(r.monto)} · ${p.medio}. Faltan ${money(r.falta)}`); p.cupon = ''; p.monto = ''; }
+      const pagos = [...p.lineas, { medio: p.medio, monto: montoPago(), cupon: pideCupon(p.medio) ? String(p.cupon).trim() : '' }];
+      const r = await api('/cuentas/' + c.id + '/pagar', { body: { pagos, cubiertos: p.cub, comprobante: p.comp, cuit: p.cuit } });
+      if (r.cerrada) { U.pago = null; toast(mesaDe(U.sel).nombre + ' cobrada: ' + money(r.total) + (pagos.length > 1 ? ' en ' + pagos.length + ' pagos' : ' · ' + p.medio)); }
+      else { toast(`Pagos registrados. Faltan ${money(r.falta)}`); p.lineas = []; p.cupon = ''; p.monto = ''; }
     }
     await cargar();
   } catch (e) { toast(e.message); }

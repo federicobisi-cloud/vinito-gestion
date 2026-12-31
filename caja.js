@@ -282,6 +282,8 @@ module.exports = function montarCaja(app, pool, h) {
   function requireCaja(req, res, next) {
     const u = quien(req);
     if (!u) return res.status(401).json({ error: 'Ingresá con tu usuario de caja' });
+    // en el local, el encargado opera solo en la PC principal: en la PC de mozos entran únicamente los mozos
+    if (MODO_LOCAL && u.rol !== 'mozo' && !esPrincipal(req)) return res.status(401).json({ error: 'En esta PC entran solo los mozos' });
     req.caja = u;
     next();
   }
@@ -325,6 +327,7 @@ module.exports = function montarCaja(app, pool, h) {
   }
 
   // mozos asignables por local (antes era una sola lista, que era la de Wheelwright)
+  const MOZO_DEFECTO = 'MOSTRADOR';   // cada mesa nueva arranca con este mozo; el encargado lo cambia
   const mozosDe = (cfg, local) => { const m = cfg.mozos; return Array.isArray(m) ? (local === 'Wheelwright' ? m : []) : ((m || {})[local] || []); };
   // en el servidor del local: la PC principal es la misma máquina del servidor
   const esPrincipal = (req) => ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(String(req.socket.remoteAddress || ''));
@@ -356,6 +359,7 @@ module.exports = function montarCaja(app, pool, h) {
       fallasLogin.delete(clave);
       // en la PC principal del local entra solo el encargado (los mozos usan su PC)
       if (MODO_LOCAL && esPrincipal(req) && u.rol === 'mozo') return res.status(403).json({ error: 'En la caja principal entra solo el encargado. Los mozos usan la PC de mozos.' });
+      if (MODO_LOCAL && !esPrincipal(req) && u.rol !== 'mozo') return res.status(403).json({ error: 'En esta PC entran solo los mozos. El encargado usa la caja principal.' });
       // cada local se opera solo desde sus PCs: si el local tiene su servidor, en la nube solo entra el admin
       if (!MODO_LOCAL && u.rol !== 'admin') {
         const cfgL = await config();
@@ -490,7 +494,7 @@ module.exports = function montarCaja(app, pool, h) {
       // mozos del local: los de Configuración más los usuarios mozo con nombre propio (no los usuarios compartidos tipo "Mozos ...")
       const usMozo = (await pool.query("SELECT nombre FROM caja_usuarios WHERE local=$1 AND rol='mozo' AND activo ORDER BY nombre", [local])).rows
         .map((u) => u.nombre).filter((nm) => !/^mozos?(\s|$)/i.test(nm));
-      const mozosLocal = [...new Set([...mozosDe(cfg, local), ...usMozo])];
+      const mozosLocal = [...new Set([MOZO_DEFECTO, ...mozosDe(cfg, local), ...usMozo])];
       res.json({
         usuario: req.caja, local, medios: MEDIOS, mediosCupon: MEDIOS_CUPON, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
         sync: h.syncEstado ? h.syncEstado() : null, impresion: await estadoImpresion(local), soloLectura: !MODO_LOCAL && (cfg.modo_local || []).includes(local),
@@ -566,7 +570,7 @@ module.exports = function montarCaja(app, pool, h) {
       let c = (await client.query("SELECT * FROM caja_cuentas WHERE mesa_id=$1 AND estado='abierta' FOR UPDATE", [mesa.id])).rows[0];
       if (!c) {
         const n = (await client.query("SELECT COALESCE(MAX(numero),1000)+1 AS n FROM caja_cuentas WHERE local=$1", [local])).rows[0].n;
-        c = (await client.query('INSERT INTO caja_cuentas (local, mesa_id, numero, turno_id) VALUES ($1,$2,$3,$4) RETURNING *', [local, mesa.id, n, t.id])).rows[0];
+        c = (await client.query('INSERT INTO caja_cuentas (local, mesa_id, numero, turno_id, mozo) VALUES ($1,$2,$3,$4,$5) RETURNING *', [local, mesa.id, n, t.id, esMesaCopa(mesa.id) ? null : MOZO_DEFECTO])).rows[0];
       }
       await client.query('COMMIT');
       res.json({ ok: true, cuenta_id: c.id });
@@ -593,7 +597,7 @@ module.exports = function montarCaja(app, pool, h) {
       await client.query(`INSERT INTO caja_mesas (id, local, sector, corto, nombre, lugares, extra, activa) VALUES ($1,$2,$3,$4,$5,$6,true,true)`,
         [id, local, sector, nombre.replace(/^Mesa\s+/i, ''), nombre, Math.max(0, Math.round(num(req.body.lugares))) || 2]);
       const n = (await client.query("SELECT COALESCE(MAX(numero),1000)+1 AS n FROM caja_cuentas WHERE local=$1", [local])).rows[0].n;
-      const c = (await client.query('INSERT INTO caja_cuentas (local, mesa_id, numero, turno_id) VALUES ($1,$2,$3,$4) RETURNING id', [local, id, n, t.id])).rows[0];
+      const c = (await client.query('INSERT INTO caja_cuentas (local, mesa_id, numero, turno_id, mozo) VALUES ($1,$2,$3,$4,$5) RETURNING id', [local, id, n, t.id, MOZO_DEFECTO])).rows[0];
       await client.query('COMMIT');
       res.json({ ok: true, mesa_id: id, cuenta_id: c.id, nombre });
     } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al abrir la mesa'); } finally { client.release(); }
@@ -848,9 +852,14 @@ module.exports = function montarCaja(app, pool, h) {
   app.post('/api/caja/cuentas/:id/pagar', requireCaja, soloEncargado, async (req, res) => {
     const { local, nombre } = req.caja;
     const b = req.body || {};
-    if (!MEDIOS.includes(b.medio)) return res.status(400).json({ error: 'Elegí el medio de pago' });
-    const cupon = String(b.cupon || '').trim().slice(0, 40);
-    if (MEDIOS_CUPON.includes(b.medio) && !cupon) return res.status(400).json({ error: 'Cargá el número de cupón' });
+    // en una sola operación pueden venir varios pagos (efectivo + tarjeta, etc.)
+    const lineas = (Array.isArray(b.pagos) && b.pagos.length ? b.pagos : [{ medio: b.medio, monto: b.monto, cupon: b.cupon }])
+      .map((x) => ({ medio: x.medio, monto: Math.round(num(x.monto)), cupon: String(x.cupon || '').trim().slice(0, 40) }));
+    if (lineas.length > 10) return res.status(400).json({ error: 'Demasiados pagos' });
+    for (const l of lineas) {
+      if (!MEDIOS.includes(l.medio)) return res.status(400).json({ error: 'Elegí el medio de pago' });
+      if (MEDIOS_CUPON.includes(l.medio) && !l.cupon) return res.status(400).json({ error: `Cargá el número de cupón (${l.medio})` });
+    }
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -866,17 +875,19 @@ module.exports = function montarCaja(app, pool, h) {
       const tot = totales(c, its, servicioUnit(await config(), t.franja));
       const pagos = (await client.query('SELECT monto FROM caja_pagos WHERE cuenta_id=$1', [c.id])).rows;
       const pagado = pagos.reduce((a, p) => a + num(p.monto), 0);
-      const partes = Math.min(10, Math.max(1, Math.round(num(b.partes) || 1)));
-      const k = pagos.length + 1;
       const resta = tot.total - pagado;
       if (resta <= 0) throw fallo(409, 'La mesa ya está pagada');
-      // pago múltiple: el encargado pone el monto de este pago; si no, se reparte en partes iguales
-      const pedido = Math.round(num(b.monto));
-      if (pedido > resta) throw fallo(400, `El monto es mayor a lo que falta cobrar (${resta.toLocaleString('es-AR')})`);
-      const monto = pedido > 0 ? pedido : partes > 1 && k < partes ? Math.round(tot.total / partes) : resta;
+      // un pago sin monto paga lo que falta
+      if (lineas.length === 1 && !(lineas[0].monto > 0)) lineas[0].monto = resta;
+      if (lineas.some((l) => !(l.monto > 0))) throw fallo(400, 'Revisá los montos de los pagos');
+      const monto = lineas.reduce((a, l) => a + l.monto, 0);
+      if (monto > resta) throw fallo(400, `Los pagos suman más de lo que falta cobrar (${resta.toLocaleString('es-AR')})`);
+      const k = pagos.length + lineas.length, partes = k;
       const cfg = await config();
-      await client.query('INSERT INTO caja_pagos (cuenta_id, turno_id, medio, monto, comision_pct, comprobante, cuit, usuario, cupon) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-        [c.id, t.id, b.medio, monto, MEDIOS_TARJETA.includes(b.medio) ? num(cfg.comision_tarjeta) : 0, b.comprobante === 'A' ? 'A' : 'B', b.comprobante === 'A' ? String(b.cuit || '').trim() || null : null, nombre, MEDIOS_CUPON.includes(b.medio) ? cupon : null]);
+      for (const l of lineas) {
+        await client.query('INSERT INTO caja_pagos (cuenta_id, turno_id, medio, monto, comision_pct, comprobante, cuit, usuario, cupon) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+          [c.id, t.id, l.medio, l.monto, MEDIOS_TARJETA.includes(l.medio) ? num(cfg.comision_tarjeta) : 0, b.comprobante === 'A' ? 'A' : 'B', b.comprobante === 'A' ? String(b.cuit || '').trim() || null : null, nombre, MEDIOS_CUPON.includes(l.medio) ? l.cupon : null]);
+      }
       const cerrada = pagado + monto >= tot.total;
       if (cerrada) {
         await client.query("UPDATE caja_cuentas SET estado='cobrada', cerrada_at=now(), cerrada_turno_id=$1, cerrada_por=$2 WHERE id=$3", [t.id, nombre, c.id]);
