@@ -460,7 +460,8 @@ function vPago() {
   const totalPago = p.interno ? c.total - c.servicio : c.total - c.servicio + (S.servicioUnit || 0) * p.cub;
   const k = c.pagos.length + 1, parte = p.partes > 1 ? (k >= p.partes ? totalPago - c.pagado : Math.round(totalPago / p.partes)) : totalPago - c.pagado;
   const precargados = c.cubiertos > 0 && !c.pagos.length;
-  const listo = p.interno ? !!p.persona : (p.cub >= 1 || c.solo_bebida) && (!precargados || p.cubOk);
+  // el encargado puede cerrar sin cubiertos; si el mozo los cargó, tiene que confirmarlos o corregirlos
+  const listo = p.interno ? !!p.persona : (!precargados || p.cubOk);
   p._base = listo;
   const personas = [...S.socios.map((x) => ['Socio', x]), ...S.personal.map((x) => ['Empleado', x.nombre])];
   return `<div class="modal"><div class="dlg" role="dialog" aria-label="Cobrar">
@@ -481,8 +482,8 @@ function vPago() {
       <b style="font-family:'Space Grotesk';font-size:28px;min-width:40px;text-align:center">${p.cub}</b>
       <button class="qty" style="width:48px;height:48px" aria-label="Sumar cubierto" onclick="U.pago.cub++;U.pago.cubOk=true;render()">+</button>
       ${precargados ? `<button class="pill ${p.cubOk ? 'ong' : ''}" style="min-height:48px;border-radius:10px" onclick="U.pago.cubOk=true;render()">${p.cubOk ? 'Confirmado' : 'Sí, es correcto'}</button>` : ''}</div>
-      ${!listo ? `<span style="font-size:12px;font-weight:600;color:var(--bad)">${p.cub < 1 ? 'Cargá la cantidad de personas de la mesa para poder cobrar.' : 'Confirmá o corregí los cubiertos para poder cobrar.'}</span>`
-        : c.solo_bebida && p.cub < 1 ? '<span class="note">Solo bebidas: se puede cerrar sin cubiertos.</span>' : ''}</div>
+      ${!listo ? `<span style="font-size:12px;font-weight:600;color:var(--bad)">Confirmá o corregí los cubiertos para poder cobrar.</span>`
+        : p.cub < 1 ? '<span class="note">Sin cubiertos: no se cobra servicio de mesa.</span>' : ''}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['B', 'Ticket B', 'Consumidor final'], ['A', 'Factura A', 'Con CUIT']].map(([v, l, d]) => `<button class="pill ${p.comp === v ? 'on' : ''}" style="border-radius:10px;min-height:54px" onclick="U.pago.comp='${v}';render()">${l}<br><small>${d}</small></button>`).join('')}</div>
     ${p.comp === 'A' ? `<label class="lbl">CUIT del cliente<input class="fld" placeholder="30-00000000-0" value="${esc(p.cuit)}" onchange="U.pago.cuit=this.value"></label>` : ''}`}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn big" style="background:#fff;color:var(--ink);border:1.5px solid #DDD5CC" onclick="U.pago=null;render()">Cancelar</button>

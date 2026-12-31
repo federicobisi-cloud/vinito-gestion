@@ -826,7 +826,7 @@ module.exports = function montarCaja(app, pool, h) {
       const its = (await client.query('SELECT * FROM caja_items WHERE cuenta_id=$1', [c.id])).rows;
       if (its.some((i) => !i.enviado_at && !i.anulado_at)) throw fallo(409, 'Hay productos sin enviar a barra o cocina');
       const cubiertos = Math.max(0, Math.round(num(b.cubiertos)));
-      if (cubiertos < 1 && !soloBebida(its, await idsBebida(client))) throw fallo(400, 'Cargá la cantidad de cubiertos');
+      // el encargado puede cerrar sin cubiertos (sin servicio de mesa)
       if (cubiertos !== c.cubiertos) await client.query('UPDATE caja_cuentas SET cubiertos=$1 WHERE id=$2', [cubiertos, c.id]);
       c.cubiertos = cubiertos;
       const tot = totales(c, its, servicioUnit(await config(), t.franja));
