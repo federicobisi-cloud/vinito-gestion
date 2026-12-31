@@ -431,12 +431,6 @@ function vComanda() {
       ${c.desc_total ? fila(`Descuento al total (${c.desc_total}%)`, money(-c.desc_total_monto), 'color:var(--ok);font-weight:600') : ''}
       ${S.servicioUnit ? fila(`Servicio de mesa (${c.cubiertos || 0} × ${money(S.servicioUnit)})`, money(c.servicio), 'color:var(--mut)') : ''}
       ${c.nc_monto ? fila(`Nota de crédito <span class="mut" style="font-weight:400">· ${esc(c.nc_motivo || '')}</span>`, money(-c.nc_monto), 'color:var(--bad);font-weight:600') : ''}
-      ${S.puedeNC && c.items.length && !c.pagos.length ? (U.nc ? `<div style="display:flex;flex-direction:column;gap:6px;background:var(--wineL);border-radius:10px;padding:10px">
-        <b style="font-size:13px;color:#5A1526">Nota de crédito</b>
-        <div style="display:flex;gap:6px"><input class="fs" id="ncMonto" inputmode="numeric" placeholder="Monto $" style="width:110px" value="${c.nc_monto || ''}">
-        <input class="fs" id="ncMotivo" placeholder="¿Por qué? (obligatorio)" style="flex:1" value="${esc(c.nc_motivo || '')}"></div>
-        <div style="display:flex;gap:6px;justify-content:flex-end">${c.nc_monto ? '<button class="btn2" onclick="notaCredito(0)">Quitar</button>' : ''}<button class="btn2" onclick="U.nc=false;render()">Cancelar</button><button class="btn2" style="background:var(--wine);color:#fff;border-color:var(--wine)" onclick="notaCredito()">Guardar</button></div></div>`
-        : `<button class="mini" style="align-self:flex-start" onclick="U.nc=true;render();setTimeout(()=>{const i=$('#ncMonto');if(i)i.focus()},0)">${c.nc_monto ? 'Cambiar nota de crédito' : '+ Nota de crédito'}</button>`) : ''}
       ${c.pagado ? fila('Ya pagado', money(c.pagado), 'font-weight:600') : ''}
       <div class="tl" style="align-items:baseline"><b>Total</b><b class="total">${money(c.total)}</b></div>
       <button class="btn big" id="btnEnviar" ${pend ? '' : 'disabled'} onclick="enviar()">Enviar comanda${pend ? ' (' + pend + ')' : ''}</button>

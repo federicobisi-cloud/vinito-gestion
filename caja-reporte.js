@@ -138,7 +138,7 @@ async function armarReporte(pool, turnoId, h) {
   const kpis = [
     ['Ventas netas', plata(ventasNetas)], ['Costo de mercadería', plata(costoTotal)], ['Ganancia bruta', plata(ganancia), ganancia >= 0 ? C.ok : C.bad],
     ['Mesas', String(mesas)], ['Cubiertos', String(cubiertos)], ['Ticket promedio', plata(mesas ? ventasNetas / mesas : 0)],
-    ['Promedio por cubierto', plata(cubiertos ? ventasNetas / cubiertos : 0)], ['Descuentos', plata(descuentos)], ['Notas de crédito', `${notasCredito.length} · ${plata(ncTotal)}`, notasCredito.length ? C.bad : C.ink], ['Negativos', `${negativos.length} · ${plata(negTotal)}`, negativos.length ? C.bad : C.ink],
+    ['Promedio por cubierto', plata(cubiertos ? ventasNetas / cubiertos : 0)], ['Descuentos', plata(descuentos)], ...(notasCredito.length ? [['Notas de crédito', `${notasCredito.length} · ${plata(ncTotal)}`, C.bad]] : []), ['Negativos', `${negativos.length} · ${plata(negTotal)}`, negativos.length ? C.bad : C.ink],
   ];
   const filasKpi = [];
   for (let i = 0; i < kpis.length; i += 3) filasKpi.push(`<tr>${kpis.slice(i, i + 3).map((k) => kpi(...k)).join('')}</tr>`);
@@ -183,7 +183,7 @@ async function armarReporte(pool, turnoId, h) {
   cuerpo.push(seccion('Descuentos', descMesas.length ? tabla([['Hora'], ['Mesa'], ['Vinos', 1], ['Platos', 1], ['Total', 1], ['Monto', 1], ['Cobró']],
     descMesas.map((x) => `<tr>${td(hora(x.hora))}${td(esc(x.mesa))}${td(x.vinos ? x.vinos + '%' : '—', 1)}${td(x.platos ? x.platos + '%' : '—', 1)}${td(x.total ? x.total + '%' : '—', 1)}${td(plata(x.monto), 1)}${td(esc(x.por))}</tr>`),
     [['Total'], [''], [plata(desc.vinos), 1], [plata(desc.platos), 1], [plata(desc.total), 1], [plata(descuentos), 1], ['']]) : vacio('No hubo descuentos.')));
-  cuerpo.push(seccion('Notas de crédito', notasCredito.length ? tabla([['Hora'], ['Mesa'], ['Motivo'], ['Hizo'], ['Monto', 1]],
+  if (notasCredito.length) cuerpo.push(seccion('Notas de crédito', notasCredito.length ? tabla([['Hora'], ['Mesa'], ['Motivo'], ['Hizo'], ['Monto', 1]],
     notasCredito.map((x) => `<tr>${td(hora(x.hora))}${td(esc(x.mesa))}${td(esc(x.motivo || '—'))}${td(esc(x.por || '—'))}${td(plata(x.monto), 1, `font-weight:600;color:${C.bad}`)}</tr>`),
     [['Total'], [''], [''], [''], [plata(ncTotal), 1]]) : vacio('No hubo notas de crédito.'), 'Las hace solo el encargado en la PC principal, siempre con el motivo. Ya están restadas de las ventas.'));
   cuerpo.push(seccion('Movimientos de caja', movsArr.length ? tabla([['Hora'], ['Operación'], ['Detalle'], ['Medio'], ['Usuario'], ['Monto', 1]],
