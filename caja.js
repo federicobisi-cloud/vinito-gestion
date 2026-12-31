@@ -328,7 +328,19 @@ module.exports = function montarCaja(app, pool, h) {
   const mozosDe = (cfg, local) => { const m = cfg.mozos; return Array.isArray(m) ? (local === 'Wheelwright' ? m : []) : ((m || {})[local] || []); };
   // en el servidor del local: la PC principal es la misma máquina del servidor
   const esPrincipal = (req) => ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(String(req.socket.remoteAddress || ''));
-  const fallasLogin = new Map();   // intentos fallidos por usuario (el PIN de los mozos es corto)
+  const fallasLogin = new Map();
+  // PCs autorizadas a abrir la caja de los locales desde afuera (la de Fede): el admin la autoriza una vez desde Configuración
+  // y queda una cookie larga en ese navegador; en la nube se guarda solo su huella
+  const COOKIE_PC = 'caja_pc';
+  const huella = (t) => require('crypto').createHash('sha256').update(String(t)).digest('hex');
+  function cookiePc(req) {
+    const m = /(?:^|;\s*)caja_pc=([A-Za-z0-9_-]{32,})/.exec(req.headers.cookie || '');
+    return m ? m[1] : null;
+  }
+  function pcAutorizada(req, cfg) {
+    const t = cookiePc(req);
+    return !!t && (cfg.pcs_autorizadas || []).some((p) => p.huella === huella(t));
+  }   // intentos fallidos por usuario (el PIN de los mozos es corto)
   app.post('/api/caja/login', async (req, res) => {
     await listo;
     const { local, login, password } = req.body || {};
@@ -345,7 +357,10 @@ module.exports = function montarCaja(app, pool, h) {
       // en la PC principal del local entra solo el encargado (los mozos usan su PC)
       if (MODO_LOCAL && esPrincipal(req) && u.rol === 'mozo') return res.status(403).json({ error: 'En la caja principal entra solo el encargado. Los mozos usan la PC de mozos.' });
       // cada local se opera solo desde sus PCs: si el local tiene su servidor, en la nube solo entra el admin
-      if (!MODO_LOCAL && u.rol !== 'admin' && ((await config()).modo_local || []).includes(local)) return res.status(403).json({ error: `La caja de ${local} se abre solo desde las PCs de ${local}` });
+      if (!MODO_LOCAL && u.rol !== 'admin') {
+        const cfgL = await config();
+        if ((cfgL.modo_local || []).includes(local) && !pcAutorizada(req, cfgL)) return res.status(403).json({ error: `La caja de ${local} se abre solo desde las PCs de ${local}` });
+      }
       req.session.caja = { id: u.id, nombre: u.nombre, local: u.local, rol: u.rol };
       res.json({ usuario: req.session.caja });
     } catch (err) { err500(res, err, 'Error al ingresar'); }
@@ -1181,6 +1196,32 @@ module.exports = function montarCaja(app, pool, h) {
       ]);
       res.json({ config: cfg, usuarios: us.rows, productos: pr.rows.map((p) => ({ ...p, precio: num(p.precio), costo: num(p.costo) })), mesas: ms.rows, locales: LOCALES, serviceAccount: serviceAccountEmail() });
     } catch (err) { err500(res, err, 'Error al cargar la configuración'); }
+  });
+  app.post('/api/caja/admin/pc-autorizada', requireCajaAdmin, async (req, res) => {
+    const nombre = String((req.body || {}).nombre || '').trim().slice(0, 60) || 'PC de afuera';
+    try {
+      const cfg = await config();
+      const lista = (cfg.pcs_autorizadas || []).filter((p) => p.huella !== huella(cookiePc(req) || ''));
+      const t = require('crypto').randomBytes(32).toString('base64url');
+      lista.push({ huella: huella(t), nombre, desde: new Date().toISOString() });
+      await pool.query("INSERT INTO caja_config (clave, valor) VALUES ('pcs_autorizadas',$1) ON CONFLICT (clave) DO UPDATE SET valor=EXCLUDED.valor", [JSON.stringify(lista)]);
+      res.setHeader('Set-Cookie', `${COOKIE_PC}=${t}; Path=/; Max-Age=${10 * 365 * 24 * 3600}; HttpOnly; SameSite=Lax${req.secure ? '; Secure' : ''}`);
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al autorizar la PC'); }
+  });
+  app.get('/api/caja/admin/pc-autorizada', requireCajaAdmin, async (req, res) => {
+    try {
+      const cfg = await config(), mia = huella(cookiePc(req) || '');
+      res.json({ pcs: (cfg.pcs_autorizadas || []).map((p) => ({ nombre: p.nombre, desde: p.desde, id: p.huella.slice(0, 12), esta: p.huella === mia })) });
+    } catch (err) { err500(res, err, 'Error al cargar las PCs'); }
+  });
+  app.delete('/api/caja/admin/pc-autorizada/:id', requireCajaAdmin, async (req, res) => {
+    try {
+      const cfg = await config();
+      const lista = (cfg.pcs_autorizadas || []).filter((p) => p.huella.slice(0, 12) !== req.params.id);
+      await pool.query("INSERT INTO caja_config (clave, valor) VALUES ('pcs_autorizadas',$1) ON CONFLICT (clave) DO UPDATE SET valor=EXCLUDED.valor", [JSON.stringify(lista)]);
+      res.json({ ok: true });
+    } catch (err) { err500(res, err, 'Error al quitar la PC'); }
   });
   app.put('/api/caja/admin/config', requireCajaAdmin, async (req, res) => {
     const permitidas = ['comision_tarjeta', 'servicio_mesa', 'mozos', 'cambio_sugerido', 'emails_cierre', 'envio_auto', 'socios', 'turnos', 'traslados_desde', 'modo_local', 'carta_sigue_stock'];

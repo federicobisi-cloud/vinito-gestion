@@ -624,6 +624,7 @@ function vConfig() {
     body = vPersonal(A);
   } else {
     const c = A.config;
+    setTimeout(cargarPcs, 0);
     body = `<section class="card" style="max-width:720px"><h2 class="h2">Caja, turnos y mails</h2>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="lbl">Comisión de tarjeta (débito y crédito) %<input class="fld" id="gCom" value="${esc(c.comision_tarjeta)}"></label>
       <label class="lbl">Cambio sugerido que queda al cerrar<input class="fld" id="gCam" value="${esc(c.cambio_sugerido)}"></label></div>
@@ -634,6 +635,10 @@ function vConfig() {
       <p class="note" style="margin:0">También aparecen solos los usuarios mozo de cada local que tienen nombre propio (por ejemplo Facundo o Victoria).</p>
       <div><b style="font-size:13px" class="mut">Turnos</b>${A.locales.map((l) => ((c.turnos || {})[l] || []).map((t) => `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px;margin-top:6px"><span class="mut" style="width:96px;font-size:12px">${l}</span><b style="flex:1">${esc(t.nombre)}</b><span class="mut" style="font-size:12px">${esc(t.horario)}</span><span style="font-size:12px">${t.pasa_mesas ? 'Puede pasar mesas' : 'Cierra con todo cobrado'}</span><label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" class="gSrvF" value="${esc(t.nombre)}" ${((c.servicio_mesa || {}).franjas || []).includes(t.nombre) ? 'checked' : ''}> Cobra servicio</label></div>`).join('')).join('')}</div>
       <div><button class="btn" onclick="guardarGeneral()">Guardar</button></div></section>
+    <section class="card" style="max-width:720px;gap:10px"><h2 class="h2">PCs que abren la caja desde afuera</h2>
+      <p class="note" style="margin:0">La caja de cada local se abre solo en sus PCs. Las PCs de esta lista también pueden entrar con el usuario de cualquier local desde afuera, para ver todo en vivo. Lo que se opera, se opera en el local.</p>
+      <div id="pcsAut"><p class="note">Cargando…</p></div>
+      <div style="display:flex;gap:8px;align-items:end"><label class="lbl" style="flex:1">Nombre de esta PC<input class="fld" id="pcNom" placeholder="Ej. PC de Fede"></label><button class="btn" onclick="autorizarPc()">Autorizar esta PC</button></div></section>
     <section class="card" style="max-width:720px;gap:10px"><h2 class="h2">Servidor en el local</h2>
       <p class="note" style="margin:0">Un local con servidor propio sigue funcionando sin internet: la caja corre en su PC principal y sube todo a la nube cuando vuelve la conexión. Mientras tanto, acá se ve todo pero no se opera. Si la PC del local se rompe, tocá <b>Volver a la nube</b> y la caja de ese local se usa desde acá (lo que no llegó a subir queda en la PC del local).</p>
       ${A.locales.map((l) => { const on = (c.modo_local || []).includes(l); return `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px"><b style="flex:1">${l}</b><span style="font-size:12px">${on ? 'Funciona con el servidor del local' : 'Funciona desde la nube'}</span>${on ? `<button class="btn2" onclick="volverNube('${l}')">Volver a la nube</button>` : ''}</div>`; }).join('')}
@@ -656,6 +661,16 @@ async function cartaStock(l, on) {
   const lista = (A.config.carta_sigue_stock || []).filter((x) => x !== l).concat(on ? [l] : []);
   try { await api('/admin/config', { method: 'PUT', body: { carta_sigue_stock: lista } }); toast(on ? `La carta de ${l} ahora sigue el stock` : `La carta de ${l} vuelve a mostrar lo de siempre`); await cargarAdmin(); } catch (e) { toast(e.message); }
 }
+async function cargarPcs() {
+  const el = $('#pcsAut'); if (!el) return;
+  try {
+    const { pcs } = await api('/admin/pc-autorizada');
+    el.innerHTML = pcs.length ? pcs.map((p) => `<div style="display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:8px 12px;margin-bottom:6px"><b style="flex:1">${esc(p.nombre)}${p.esta ? ' <span class="mut" style="font-weight:500">(esta PC)</span>' : ''}</b><span class="mut" style="font-size:12px">desde ${new Date(p.desde).toLocaleDateString('es-AR')}</span><button class="btn2" onclick="quitarPc('${p.id}')">Quitar</button></div>`).join('')
+      : '<p class="note" style="margin:0">Ninguna PC autorizada.</p>';
+  } catch (e) { el.innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+}
+async function autorizarPc() { try { await api('/admin/pc-autorizada', { body: { nombre: $('#pcNom').value } }); toast('Esta PC ya puede abrir la caja de los dos locales'); cargarPcs(); } catch (e) { toast(e.message); } }
+async function quitarPc(id) { if (!confirm('¿Quitar esta PC? Ya no va a poder abrir la caja de los locales desde afuera.')) return; try { await api('/admin/pc-autorizada/' + id, { method: 'DELETE' }); cargarPcs(); } catch (e) { toast(e.message); } }
 async function volverNube(l) {
   if (!confirm(`¿Pasar la caja de ${l} a la nube? Usalo solo si la PC del local no funciona: desde ese momento se opera desde acá.`)) return;
   try { await api('/admin/config', { method: 'PUT', body: { modo_local: (A.config.modo_local || []).filter((x) => x !== l) } }); toast(l + ' vuelve a funcionar desde la nube'); await cargarAdmin(); await cargar(); } catch (e) { toast(e.message); }
