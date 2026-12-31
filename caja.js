@@ -868,7 +868,12 @@ module.exports = function montarCaja(app, pool, h) {
       const pagado = pagos.reduce((a, p) => a + num(p.monto), 0);
       const partes = Math.min(10, Math.max(1, Math.round(num(b.partes) || 1)));
       const k = pagos.length + 1;
-      const monto = partes > 1 && k < partes ? Math.round(tot.total / partes) : tot.total - pagado;
+      const resta = tot.total - pagado;
+      if (resta <= 0) throw fallo(409, 'La mesa ya está pagada');
+      // pago múltiple: el encargado pone el monto de este pago; si no, se reparte en partes iguales
+      const pedido = Math.round(num(b.monto));
+      if (pedido > resta) throw fallo(400, `El monto es mayor a lo que falta cobrar (${resta.toLocaleString('es-AR')})`);
+      const monto = pedido > 0 ? pedido : partes > 1 && k < partes ? Math.round(tot.total / partes) : resta;
       const cfg = await config();
       await client.query('INSERT INTO caja_pagos (cuenta_id, turno_id, medio, monto, comision_pct, comprobante, cuit, usuario, cupon) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
         [c.id, t.id, b.medio, monto, MEDIOS_TARJETA.includes(b.medio) ? num(cfg.comision_tarjeta) : 0, b.comprobante === 'A' ? 'A' : 'B', b.comprobante === 'A' ? String(b.cuit || '').trim() || null : null, nombre, MEDIOS_CUPON.includes(b.medio) ? cupon : null]);
@@ -879,7 +884,7 @@ module.exports = function montarCaja(app, pool, h) {
         await imprimirCuenta(client, { ...c, cubiertos }, 'cierre_mesa', nombre, { pagos: pgs.map((p) => ({ medio: p.cupon ? `${p.medio} · cupón ${p.cupon}` : p.medio, monto: num(p.monto) })) });
       }
       await client.query('COMMIT');
-      res.json({ ok: true, monto, cerrada, parte: k, partes, total: tot.total });
+      res.json({ ok: true, monto, cerrada, parte: k, partes, total: tot.total, falta: Math.max(0, tot.total - pagado - monto) });
     } catch (err) { await client.query('ROLLBACK'); err500(res, err, 'Error al cobrar'); } finally { client.release(); }
   });
 
