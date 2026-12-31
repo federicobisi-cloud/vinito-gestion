@@ -140,7 +140,30 @@ async function cargar() {
   try { S = await api('/estado'); } catch (e) { S = null; }
   if (S && S.mesas.length && (!U.sector || !S.mesas.some((m) => m.sector === U.sector))) U.sector = ordenSectores()[0];
   if (S && (!U.sel || !S.mesas.some((m) => m.id === U.sel))) U.sel = (S.mesas.find((m) => m.sector === U.sector) || S.mesas[0] || {}).id;
-  render();
+  if (S && !esMozo() && S.turno && (U.vista === 'caja' || U.fact)) cargarResumen(); else render();
+}
+// mesas cerradas del turno y facturación al momento (solo el encargado)
+async function cargarResumen() { try { U.res = await api('/turno/resumen'); } catch (e) { U.res = U.res || null; } render(); }
+function verFacturacion() { U.fact = true; cargarResumen(); }
+const horaCorta = (d) => d ? new Date(d).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : '';
+const TARJETA = ['Débito', 'Crédito'];
+function vFacturacion() {
+  const r = U.res;
+  if (!r) return `<div class="modal" onclick="if(event.target===this){U.fact=false;render()}"><div class="dlg"><p class="note">Cargando…</p></div></div>`;
+  const md = r.medios || {}, efectivo = md['Efectivo'] || 0, tarjeta = TARJETA.reduce((a, k) => a + (md[k] || 0), 0);
+  const otros = Object.entries(md).filter(([k]) => k !== 'Efectivo' && !TARJETA.includes(k));
+  const caja = (t, v, sub, color) => `<div style="background:var(--bg);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:2px"><span class="mut" style="font-size:12px;font-weight:600">${t}</span><b style="font-family:'Space Grotesk';font-size:24px;color:${color || 'var(--ink)'}">${money(v)}</b>${sub ? `<span class="mut" style="font-size:12px">${sub}</span>` : ''}</div>`;
+  return `<div class="modal" onclick="if(event.target===this){U.fact=false;render()}"><div class="dlg" role="dialog" aria-label="Facturación al momento" style="max-width:560px">
+    <div class="row-between"><h2 class="h2" style="margin:0">Facturación al momento</h2><button class="btn2" onclick="U.fact=false;render()">Cerrar</button></div>
+    <span class="mut" style="font-size:12px">Turno #${r.turno ? r.turno.numero + ' · ' + esc(r.turno.franja) : '—'} · actualizado ${horaCorta(Date.now())}</span>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      ${caja('Mesas cobradas', r.cobrado, `${r.cerradas.filter((c) => !c.interno).length} mesas`, 'var(--ok)')}
+      ${caja('Mesas a cobrar', r.abiertas.total - r.abiertas.pagado, `${r.abiertas.mesas} mesas abiertas`, 'var(--amb)')}</div>
+    ${caja('Total del turno (cobrado + a cobrar)', r.cobrado + r.abiertas.total - r.abiertas.pagado, '', 'var(--wine)')}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">${caja('Efectivo', efectivo)}${caja('Tarjeta (débito y crédito)', tarjeta, TARJETA.filter((k) => md[k]).map((k) => `${k} ${money(md[k])}`).join(' · '))}</div>
+    ${otros.length ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">${otros.map(([k, v]) => caja(esc(k), v)).join('')}</div>` : ''}
+    <p class="note" style="margin:0">Lo cobrado incluye pagos parciales de mesas que siguen abiertas. Los consumos internos no suman.</p>
+    <button class="btn2" onclick="U.fact=false;ir('caja')">Ver mesas cerradas</button></div></div>`;
 }
 const ORDEN_SECT = ['Salón azul', 'Salón rojo', 'Salón', 'Planta baja', 'Barra', 'Vereda', 'Afuera', 'Planta alta', 'Vino por copa'];
 const nombreUI = (m, c) => m.nombre + (c && c.alias ? ' · Mesa ' + c.alias : '');
@@ -222,6 +245,7 @@ function vHeader() {
     <span style="font-size:12px;color:#D9D2CB">Vinito ${esc(S.local)} · ${S.turno ? `Turno #${S.turno.numero} · ${esc(S.turno.franja)}` : 'Sin turno abierto'}</span>${vSync()}</div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:13px;color:#D9D2CB">
     <button class="btn2" style="background:transparent;color:#F6F3EE;border-color:#5C5350" title="Botones más grandes para pantallas táctiles" onclick="tactil(!document.body.classList.contains('tactil'))">${document.body.classList.contains('tactil') ? 'Modo mouse' : 'Modo táctil'}</button>
+    ${!esMozo() && S.turno ? `<button class="btn2" style="background:transparent;color:#F6F3EE;border-color:#5C5350;font-weight:700" title="Facturación al momento" aria-label="Facturación al momento" onclick="verFacturacion()">$ Facturación</button>` : ''}
     <span style="color:#F6F3EE;font-weight:600">${esc(S.usuario.nombre)}</span>
     ${esMozo() || !S.turno ? (S.turno ? '' : `<button class="btn w" style="min-height:34px" onclick="ir('salon')">Volver a abrir turno</button>`) : '<button class="btn w" style="min-height:34px" onclick="abrirCierre()">Cerrar turno</button>'}
     <button class="btn2" style="background:transparent;color:#F6F3EE;border-color:#5C5350" onclick="salir()">Salir</button></div></header>`;
@@ -243,7 +267,7 @@ function vSyncBase(st) {
   if (!y.online) return `<span style="${st}background:#FDEBD3;color:#B45309" title="La caja sigue funcionando. Todo se sube solo cuando vuelve internet.">Sin internet · sigue funcionando${y.pendientes ? ' · ' + y.pendientes + ' por subir' : ''}</span>`;
   return y.pendientes > 20 ? `<span style="${st}background:#2E2A29;color:#D9D2CB">Subiendo ${y.pendientes}…</span>` : '';
 }
-function ir(v) { U.vista = v; if (v === 'config') cargarAdmin(); render(); }
+function ir(v) { U.vista = v; if (v === 'config') cargarAdmin(); if (v === 'caja') cargarResumen(); render(); }
 async function salir() { await api('/logout', { body: {} }).catch(() => {}); S = null; ACC.user = ''; await cargarAcceso(); render(); }
 
 function vSalon() {
@@ -527,7 +551,19 @@ function vCaja() {
   <section class="card" style="flex:999 1 480px;min-width:0"><h2 class="h2">Movimientos del turno #${S.turno.numero}</h2>
     <div style="overflow-x:auto"><table class="t" style="min-width:560px"><thead><tr><th>Hora</th><th>Operación</th><th>Detalle</th><th>Medio</th><th>Usuario</th><th class="r">Monto</th></tr></thead><tbody>
     ${movs.slice().reverse().map((m) => `<tr><td class="mut">${new Date(m.created_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</td><td><b>${esc(m.nombre)}</b></td><td>${m.destinatario ? `<b>${esc(m.destinatario)}</b>${m.detalle ? ' · ' : ''}` : ''}${esc(m.detalle || (m.destinatario ? '' : '—'))}</td><td>${esc(m.medio)}</td><td>${esc(m.usuario)}</td><td class="r" style="font-weight:700;color:${m.signo > 0 ? 'var(--ok)' : 'var(--bad)'}">${money(m.signo * m.monto)}</td></tr>`).join('')}
-    </tbody></table></div></section></div>`;
+    </tbody></table></div></section>
+  ${vCerradas()}</div>`;
+}
+function vCerradas() {
+  const r = U.res;
+  if (!r) { if (!U.cargandoRes) { U.cargandoRes = true; setTimeout(() => cargarResumen().finally(() => { U.cargandoRes = false; }), 0); } return '<section class="card" style="flex:1 1 100%"><h2 class="h2">Mesas cerradas</h2><p class="note">Cargando…</p></section>'; }
+  const cs = r.cerradas;
+  const total = cs.reduce((a, c) => a + c.total, 0), cub = cs.reduce((a, c) => a + (c.interno ? 0 : c.cubiertos), 0);
+  return `<section class="card" style="flex:1 1 100%;min-width:0"><div class="row-between"><h2 class="h2" style="margin:0">Mesas cerradas del turno #${r.turno ? r.turno.numero : ''}</h2><span class="mut" style="font-size:13px">${cs.length} mesas · ${cub} cubiertos · <b style="color:var(--ink)">${money(total)}</b></span></div>
+    <div style="overflow-x:auto" data-scroll="cerradas"><table class="t" style="min-width:640px"><thead><tr><th>Cierre</th><th>Mesa</th><th>Mozo</th><th class="r">Cubiertos</th><th>Forma de pago</th><th class="r">Monto</th></tr></thead><tbody>
+    ${cs.map((c) => `<tr><td class="mut">${horaCorta(c.cerrada_at)}</td><td><b>${esc(nombreUI(mesaDe(c.mesa_id), c))}</b>${c.nc ? ` <span style="font-size:11px;color:var(--bad)">NC ${money(c.nc)}</span>` : ''}</td><td>${esc(c.mozo || '—')}</td><td class="r">${c.interno ? '—' : c.cubiertos}</td>
+      <td>${c.interno ? `<span class="mut">Consumo interno · ${esc(c.interno)}</span>` : c.pagos.map((p) => esc(p.medio) + (c.pagos.length > 1 ? ' ' + money(p.monto) : '')).join(' · ') || '—'}</td><td class="r" style="font-weight:700">${c.interno ? '—' : money(c.total)}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Todavía no se cerró ninguna mesa en este turno.</td></tr>'}
+    </tbody></table></div></section>`;
 }
 function registrarOp() {
   const monto = $('#opMonto').value, medio = $('#opMedio').value, detalle = $('#opDet').value, destinatario = ($('#opDest') || {}).value || '';
@@ -746,7 +782,7 @@ function renderSinScroll(app) {
   if (esMozo() && U.vista !== 'salon') U.vista = 'salon';
   if (U.vista === 'config' && !esAdmin()) U.vista = 'salon';
   const main = U.vista === 'caja' ? vCaja() : U.vista === 'config' ? vConfig() : vSalon();
-  app.innerHTML = vHeader() + main + (U.pago && cuentaSel() ? vPago() : '') + (U.cierre ? vCierre() : '');
+  app.innerHTML = vHeader() + main + (U.pago && cuentaSel() ? vPago() : '') + (U.cierre ? vCierre() : '') + (U.fact ? vFacturacion() : '');
 }
 // modo táctil: se recuerda en cada PC; arranca solo si la pantalla es táctil
 function tactil(on) { document.body.classList.toggle('tactil', on); try { localStorage.setItem('cajaTactil', on ? '1' : '0'); } catch (e) {} render(); }

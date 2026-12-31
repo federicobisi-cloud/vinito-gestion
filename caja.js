@@ -762,6 +762,40 @@ module.exports = function montarCaja(app, pool, h) {
     } catch (err) { err500(res, err, 'Error al guardar'); }
   });
 
+  // mesas cerradas del turno y facturación al momento (solo el encargado; sin costos)
+  app.get('/api/caja/turno/resumen', requireCaja, soloEncargado, async (req, res) => {
+    const { local } = req.caja;
+    try {
+      const t = (await pool.query("SELECT * FROM caja_turnos WHERE local=$1 AND estado='abierto'", [local])).rows[0];
+      if (!t) return res.json({ turno: null, cerradas: [], abiertas: { mesas: 0, total: 0 }, medios: {}, cobrado: 0 });
+      const cfg = await config();
+      const srvUnit = servicioUnit(cfg, t.franja);
+      const cs = (await pool.query(`SELECT * FROM caja_cuentas WHERE local=$1 AND (
+          (cerrada_turno_id=$2 AND estado IN ('cobrada','interna')) OR estado='abierta') ORDER BY cerrada_at DESC NULLS LAST, id`, [local, t.id])).rows
+        .filter((c) => !esMesaCopa(c.mesa_id));
+      const ids = cs.map((c) => c.id);
+      const its = ids.length ? (await pool.query('SELECT * FROM caja_items WHERE cuenta_id = ANY($1::int[])', [ids])).rows : [];
+      const pgs = ids.length ? (await pool.query('SELECT cuenta_id, medio, monto, created_at FROM caja_pagos WHERE cuenta_id = ANY($1::int[]) ORDER BY id', [ids])).rows : [];
+      const cerradas = [], abiertas = { mesas: 0, total: 0, pagado: 0 };
+      for (const c of cs) {
+        const tot = totales(c, its.filter((i) => i.cuenta_id === c.id), c.estado === 'abierta' ? srvUnit : num(c.servicio_unit || srvUnit));
+        const pagos = pgs.filter((p) => p.cuenta_id === c.id).map((p) => ({ medio: p.medio, monto: num(p.monto) }));
+        if (c.estado === 'abierta') {
+          abiertas.mesas++; abiertas.total += tot.total; abiertas.pagado += pagos.reduce((a, p) => a + p.monto, 0);
+        } else {
+          cerradas.push({ id: c.id, mesa_id: c.mesa_id, alias: c.alias, mozo: c.mozo || null, cubiertos: c.cubiertos || 0,
+            total: c.estado === 'interna' ? 0 : pagos.reduce((a, p) => a + p.monto, 0), pagos,
+            interno: c.estado === 'interna' ? (c.interno_persona || 'Consumo interno') : null, nc: tot.nc_monto || 0, cerrada_at: c.cerrada_at, cerrada_por: c.cerrada_por });
+        }
+      }
+      // lo cobrado en el turno, por medio (incluye pagos parciales de mesas todavía abiertas)
+      const porMedio = (await pool.query('SELECT medio, SUM(monto) AS monto FROM caja_pagos WHERE turno_id=$1 GROUP BY medio', [t.id])).rows;
+      const medios = Object.fromEntries(porMedio.map((r) => [r.medio, num(r.monto)]));
+      res.json({ turno: { numero: t.numero, franja: t.franja, abierto_at: t.abierto_at }, cerradas, abiertas,
+        medios, cobrado: porMedio.reduce((a, r) => a + num(r.monto), 0) });
+    } catch (err) { err500(res, err, 'Error al cargar el resumen'); }
+  });
+
   // nota de crédito de la mesa: solo el encargado, en la PC principal, y siempre con el motivo. Monto 0 la saca
   app.post('/api/caja/cuentas/:id/nota-credito', requireCaja, soloEncargado, async (req, res) => {
     const { local, nombre } = req.caja;
