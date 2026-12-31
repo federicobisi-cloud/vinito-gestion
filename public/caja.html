@@ -43,6 +43,9 @@ header nav button.on{background:#F6F3EE;color:var(--ink)}
 .ubicl{font-size:11px;color:#4F6B7E;font-weight:600;line-height:1.3}
 .line{display:flex;flex-direction:column;gap:6px;padding-bottom:8px;border-bottom:1px solid #F1ECE6}
 .qty{width:32px;height:32px;border-radius:8px;border:1px solid #DDD5CC;background:#fff;font-size:16px;color:var(--ink)}
+.falta{animation:parpadeo .45s ease-in-out 3;border-color:#B91C1C!important;box-shadow:0 0 0 3px rgba(185,28,28,.35)!important}
+@keyframes parpadeo{0%,100%{background-color:inherit}50%{background-color:#FCE4E4}}
+.btn.apagado{opacity:.45}
 .modal{position:fixed;inset:0;background:rgba(30,26,26,.55);display:flex;align-items:center;justify-content:center;padding:16px;z-index:5;overflow-y:auto}
 .dlg{background:#fff;border-radius:16px;padding:22px;width:100%;max-width:540px;max-height:94vh;overflow-y:auto;display:flex;flex-direction:column;gap:14px}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#F6F3EE;padding:13px 18px;border-radius:12px;font-size:14px;max-width:90vw;z-index:9;box-shadow:0 10px 30px rgba(0,0,0,.25)}
@@ -436,10 +439,10 @@ function vComanda() {
         : `<button class="mini" style="align-self:flex-start" onclick="U.nc=true;render();setTimeout(()=>{const i=$('#ncMonto');if(i)i.focus()},0)">${c.nc_monto ? 'Cambiar nota de crédito' : '+ Nota de crédito'}</button>`) : ''}
       ${c.pagado ? fila('Ya pagado', money(c.pagado), 'font-weight:600') : ''}
       <div class="tl" style="align-items:baseline"><b>Total</b><b class="total">${money(c.total)}</b></div>
-      <button class="btn big" ${pend ? '' : 'disabled'} onclick="enviar()">Enviar comanda${pend ? ' (' + pend + ')' : ''}</button>
+      <button class="btn big" id="btnEnviar" ${pend ? '' : 'disabled'} onclick="enviar()">Enviar comanda${pend ? ' (' + pend + ')' : ''}</button>
       ${esMozo() ? '<p class="note" style="text-align:center">El cobro y los cambios de la mesa los hace el encargado.</p>' : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <button class="btn big" style="background:var(--ambL);color:#5A2A05;border:1.5px solid var(--amb)" onclick="precuenta()">Precuenta</button>
-        <button class="btn w big" ${pend || !c.items.length ? 'disabled' : ''} onclick="abrirPago()">Cobrar</button></div>`}</div>` : ''}
+        <button class="btn w big ${pend ? 'apagado' : ''}" ${!c.items.length ? 'disabled' : ''} onclick="${pend ? `marcar(['#btnEnviar'],'Primero enviá la comanda: hay productos sin mandar a barra o cocina')` : 'abrirPago()'}">Cobrar</button></div>`}</div>` : ''}
   </aside>`;
 }
 const cuentaSel = () => cuentaDe(U.sel);
@@ -479,6 +482,23 @@ const mover = () => { const to = $('#moverIn').value; if (!to) return; U.mover =
 
 // ---------- cobro ----------
 function abrirPago() { const c = cuentaSel(); U.pago = { medio: 'Efectivo', partes: c.pagos.length ? Math.max(2, c.pagos.length + 1) : 1, cub: c.cubiertos || 0, cubOk: !!c.pagos.length, comp: 'B', cuit: '', cupon: '', interno: false, persona: '', monto: '', lineas: [] }; render(); }
+// marca en rojo, parpadeando 3 veces, lo que falta completar
+function marcar(sels, msg) {
+  let primero = null;
+  for (const sel of sels) { const el = document.querySelector(sel); if (!el) continue; el.classList.remove('falta'); void el.offsetWidth; el.classList.add('falta'); setTimeout(() => el.classList.remove('falta'), 1500); primero = primero || el; }
+  if (primero) { primero.scrollIntoView({ block: 'center', behavior: 'smooth' }); if (primero.tagName === 'INPUT' || primero.tagName === 'SELECT') primero.focus(); }
+  if (msg) toast(msg);
+}
+// qué falta para poder cobrar (en el orden en que aparece en pantalla)
+function faltantesPago() {
+  const p = U.pago, c = cuentaSel(), out = [], msgs = [];
+  if (p.interno) { if (!p.persona) { out.push('#pagoPersona'); msgs.push('elegí quién consume'); } return [out, msgs]; }
+  if (pideCupon(p.medio) && !String(p.cupon).trim()) { out.push('#pagoCupon'); msgs.push('cargá el número de cupón'); }
+  const m = montoPago(), resta = restaLineas();
+  if (!(m > 0) || m !== resta) { out.push('#pagoMonto', '#pagoFalta'); msgs.push(m > resta ? 'el monto es más de lo que falta' : 'los pagos no completan el total'); }
+  if (c.cubiertos > 0 && !c.pagos.length && !p.cubOk) { out.push('#pagoCub'); msgs.push('confirmá o corregí los cubiertos'); }
+  return [out, msgs];
+}
 // pago múltiple: en la misma operación el encargado carga cada pago (medio y monto) y ve cuánto falta registrar
 const montoDe = (v) => Math.round(Number(String(v).replace(/\D/g, '')) || 0);
 const sumaLineas = () => (U.pago.lineas || []).reduce((a, l) => a + l.monto, 0);
@@ -494,7 +514,7 @@ function actualizarFalta() {
   const p = U.pago, [txt, col] = estadoPago(), queda = restaLineas() - montoPago();
   const f = $('#pagoFalta'); if (f) { f.textContent = txt; f.style.color = col; }
   const ag = $('#btnAgregar'); if (ag) ag.disabled = !(montoPago() > 0 && queda > 0) || (pideCupon(p.medio) && !String(p.cupon).trim());
-  const b = $('#btnPago'); if (b) b.disabled = !pagoListo();
+  const b = $('#btnPago'); if (b) b.classList.toggle('apagado', !pagoListo());
 }
 function agregarLinea() {
   const p = U.pago, m = montoPago();
@@ -522,7 +542,7 @@ function vPago() {
     ${(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto) ? `<div style="background:var(--okL);color:var(--ok);padding:8px 12px;border-radius:10px;font-size:13px">Incluye descuentos por ${money(c.desc_vinos_monto + c.desc_resto_monto + c.desc_total_monto)}</div>` : ''}
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[...S.medios, 'Consumo interno'].map((x) => `<button class="pill ${(x === 'Consumo interno' ? p.interno : !p.interno && p.medio === x) ? 'onw' : ''}" style="border-radius:10px;min-height:48px" ${x === 'Consumo interno' && c.pagos.length ? 'disabled' : ''} onclick="${x === 'Consumo interno' ? 'U.pago.interno=true' : `U.pago.interno=false;U.pago.medio='${x}'`};render()">${x}</button>`).join('')}</div>
     ${!p.interno && pideCupon(p.medio) ? `<label class="lbl">Número de cupón (${esc(p.medio)})<input class="fld" id="pagoCupon" inputmode="numeric" placeholder="Nº de cupón o de operación" value="${esc(p.cupon)}" oninput="U.pago.cupon=this.value;actualizarFalta()"></label>` : ''}
-    ${p.interno ? `<label class="lbl">¿Quién consume?<select class="fld" onchange="U.pago.persona=this.value;render()"><option value="">Elegí socio o empleado</option>${personas.map(([t, n]) => `<option value="${esc(t + '|' + n)}" ${p.persona === t + '|' + n ? 'selected' : ''}>${esc(n)} · ${t}</option>`).join('')}</select></label>
+    ${p.interno ? `<label class="lbl">¿Quién consume?<select class="fld" id="pagoPersona" onchange="U.pago.persona=this.value;render()"><option value="">Elegí socio o empleado</option>${personas.map(([t, n]) => `<option value="${esc(t + '|' + n)}" ${p.persona === t + '|' + n ? 'selected' : ''}>${esc(n)} · ${t}</option>`).join('')}</select></label>
       <div class="note" style="background:var(--bg);padding:10px;border-radius:10px">No suma a las ventas ni entra a la caja. Queda en el reporte de los socios a precio de carta.</div>` : `
     <div style="display:flex;flex-direction:column;gap:8px;background:var(--bg);border-radius:10px;padding:10px">
       <div class="row-between"><b style="font-size:13px">Total de la mesa</b><b>${money(totalPago)}</b></div>
@@ -533,7 +553,7 @@ function vPago() {
       <div class="row-between" style="gap:8px"><b id="pagoFalta" style="font-size:13px;color:${estCol}">${estTxt}</b>
       <button class="btn2" id="btnAgregar" ${mPago > 0 && queda > 0 && (!pideCupon(p.medio) || String(p.cupon).trim()) ? '' : 'disabled'} onclick="agregarLinea()">+ Agregar este pago</button></div>
       <span class="note">Si pagan con varios medios: elegí el medio, poné el monto y tocá <b>Agregar este pago</b>. El último va por lo que falta.</span></div>
-    <div style="display:flex;flex-direction:column;gap:8px"><b style="font-size:13px" class="mut">Cubiertos</b>
+    <div id="pagoCub" style="display:flex;flex-direction:column;gap:8px;border:1.5px solid transparent;border-radius:10px;padding:4px"><b style="font-size:13px" class="mut">Cubiertos</b>
       ${precargados ? `<div class="alert amb" role="alert">El mozo cargó ${c.cubiertos} ${c.cubiertos === 1 ? 'cubierto' : 'cubiertos'}. ¿Es correcto?</div>` : ''}
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="qty" style="width:48px;height:48px" aria-label="Restar cubierto" onclick="U.pago.cub=Math.max(0,U.pago.cub-1);U.pago.cubOk=true;render()">−</button>
       <b style="font-family:'Space Grotesk';font-size:28px;min-width:40px;text-align:center">${p.cub}</b>
@@ -544,13 +564,14 @@ function vPago() {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['B', 'Ticket B', 'Consumidor final'], ['A', 'Factura A', 'Con CUIT']].map(([v, l, d]) => `<button class="pill ${p.comp === v ? 'on' : ''}" style="border-radius:10px;min-height:54px" onclick="U.pago.comp='${v}';render()">${l}<br><small>${d}</small></button>`).join('')}</div>
     ${p.comp === 'A' ? `<label class="lbl">CUIT del cliente<input class="fld" placeholder="30-00000000-0" value="${esc(p.cuit)}" onchange="U.pago.cuit=this.value"></label>` : ''}`}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn big" style="background:#fff;color:var(--ink);border:1.5px solid #DDD5CC" onclick="U.pago=null;render()">Cancelar</button>
-    <button class="btn w big" id="btnPago" ${pagoListo() ? '' : 'disabled'} onclick="confirmarPago()">${p.interno ? 'Registrar consumo interno' : p.lineas.length ? `Confirmar ${p.lineas.length + 1} pagos y emitir` : 'Confirmar y emitir'}</button></div>
+    <button class="btn w big ${pagoListo() ? '' : 'apagado'}" id="btnPago" onclick="confirmarPago()">${p.interno ? 'Registrar consumo interno' : p.lineas.length ? `Confirmar ${p.lineas.length + 1} pagos y emitir` : 'Confirmar y emitir'}</button></div>
   </div></div>`;
 }
 function pideCupon(medio) { return (S.mediosCupon || []).includes(medio); }
 function pagoListo() { const p = U.pago; if (!p || !p._base) return false; if (p.interno) return true; const m = montoPago(); return m > 0 && m === restaLineas() && (!pideCupon(p.medio) || String(p.cupon).trim().length > 0); }
 async function confirmarPago() {
   const c = cuentaSel(), p = U.pago;
+  if (!pagoListo()) { const [sels, msgs] = faltantesPago(); marcar(sels, msgs.length ? 'Falta: ' + msgs.join(' · ') : ''); return; }
   try {
     if (p.interno) {
       const [tipo, persona] = p.persona.split('|');
