@@ -591,7 +591,7 @@ function vCaja() {
     <div style="display:flex;flex-wrap:wrap;gap:6px">${Object.entries(ops).map(([k, v]) => `<button class="pill ${U.op === k ? (v.signo > 0 ? 'ong' : 'onw') : ''}" onclick="U.op='${k}';render()">${v.nombre}</button>`).join('')}</div>
     <span style="font-size:12px;font-weight:600;color:${o.signo > 0 ? 'var(--ok)' : 'var(--bad)'}">${o.signo > 0 ? 'Suma a la caja' : 'Resta de la caja'}</span>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="lbl">Monto<input class="fld" id="opMonto" inputmode="numeric" placeholder="0"></label>
-    <label class="lbl">Medio<select class="fld" id="opMedio"><option>Efectivo</option><option>Transferencia</option></select></label></div>
+    <label class="lbl">Medio<span class="fld" style="display:flex;align-items:center;background:var(--bg);font-weight:600">Efectivo</span></label></div>
     ${o.signo < 0 ? `<label class="lbl">¿A quién se le paga?<input class="fld" id="opDest" placeholder="Nombre de quien recibe la plata"></label>` : ''}
     <label class="lbl">Detalle<input class="fld" id="opDet" placeholder="${o.signo < 0 ? 'Motivo, factura o comprobante…' : 'Motivo…'}"></label>
     ${o.signo < 0 ? `<span class="note">Sale un ticket por la comandera principal para que lo firme quien recibe la plata.</span>` : ''}
@@ -615,7 +615,7 @@ function vCerradas() {
     </tbody></table></div></section>`;
 }
 function registrarOp() {
-  const monto = $('#opMonto').value, medio = $('#opMedio').value, detalle = $('#opDet').value, destinatario = ($('#opDest') || {}).value || '';
+  const monto = $('#opMonto').value, medio = 'Efectivo', detalle = $('#opDet').value, destinatario = ($('#opDest') || {}).value || '';
   if (S.operaciones[U.op].signo < 0 && !destinatario.trim()) return toast('Indicá a quién se le paga');
   act(() => api('/movimientos', { body: { tipo: U.op, monto, medio, detalle, destinatario } }), S.operaciones[U.op].nombre + ' registrado · se imprime el ticket para firmar');
 }

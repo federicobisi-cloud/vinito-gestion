@@ -930,7 +930,8 @@ module.exports = function montarCaja(app, pool, h) {
     if (monto <= 0) return res.status(400).json({ error: 'Ingresá un monto mayor a cero' });
     try {
       const t = await exigeTurno(pool, local);
-      const medio = b.medio === 'Transferencia' ? 'Transferencia' : 'Efectivo', detalle = String(b.detalle || '').trim() || null;
+      // los movimientos de caja son solo en efectivo
+      const medio = 'Efectivo', detalle = String(b.detalle || '').trim() || null;
       // lo que sale de la caja dice a quién se le paga: el ticket lo firma quien recibe la plata
       const destinatario = String(b.destinatario || '').trim().slice(0, 80) || null;
       if (OPERACIONES[b.tipo].signo < 0 && !destinatario) throw fallo(400, 'Indicá a quién se le paga');
