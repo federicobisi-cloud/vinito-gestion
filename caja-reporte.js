@@ -30,6 +30,9 @@ async function armarReporte(pool, turnoId, h) {
     WHERE p.turno_id=$1 AND COALESCE(p.cupon,'') <> '' ORDER BY p.medio, p.id`, [t.id]).catch(() => ({ rows: [] }))).rows;
   const anul = (await pool.query(`SELECT i.*, m.nombre AS mesa_actual FROM caja_items i JOIN caja_cuentas c ON c.id=i.cuenta_id
     LEFT JOIN caja_mesas m ON m.id=c.mesa_id WHERE i.anulado_turno_id=$1 ORDER BY i.anulado_at`, [t.id])).rows;
+  const facturas = ids.length ? (await pool.query(`SELECT f.*, m.nombre || COALESCE(' · Mesa ' || c.alias, '') AS mesa FROM caja_facturas f JOIN caja_cuentas c ON c.id=f.cuenta_id
+    LEFT JOIN caja_mesas m ON m.id=c.mesa_id WHERE f.cuenta_id = ANY($1::int[]) AND f.estado IN ('emitida','pendiente') ORDER BY f.id`, [ids]).catch(() => ({ rows: [] }))).rows : [];
+  const facturado = facturas.filter((f) => f.estado === 'emitida').reduce((a, f) => a + n(f.total), 0);
   const pasan = (await pool.query(`SELECT c.*, m.nombre || COALESCE(' · Mesa ' || c.alias, '') AS mesa FROM caja_cuentas c LEFT JOIN caja_mesas m ON m.id=c.mesa_id
     WHERE c.local=$1 AND c.estado='abierta' ORDER BY c.id`, [t.local])).rows;
 
@@ -138,7 +141,7 @@ async function armarReporte(pool, turnoId, h) {
   const kpis = [
     ['Ventas netas', plata(ventasNetas)], ['Costo de mercadería', plata(costoTotal)], ['Ganancia bruta', plata(ganancia), ganancia >= 0 ? C.ok : C.bad],
     ['Mesas', String(mesas)], ['Cubiertos', String(cubiertos)], ['Ticket promedio', plata(mesas ? ventasNetas / mesas : 0)],
-    ['Promedio por cubierto', plata(cubiertos ? ventasNetas / cubiertos : 0)], ['Descuentos', plata(descuentos)], ...(notasCredito.length ? [['Notas de crédito', `${notasCredito.length} · ${plata(ncTotal)}`, C.bad]] : []), ['Negativos', `${negativos.length} · ${plata(negTotal)}`, negativos.length ? C.bad : C.ink],
+    ['Promedio por cubierto', plata(cubiertos ? ventasNetas / cubiertos : 0)], ['Descuentos', plata(descuentos)], ...(facturas.length ? [['Facturado ARCA', `${facturas.filter((f) => f.estado === 'emitida').length} · ${plata(facturado)}`]] : []), ...(notasCredito.length ? [['Notas de crédito', `${notasCredito.length} · ${plata(ncTotal)}`, C.bad]] : []), ['Negativos', `${negativos.length} · ${plata(negTotal)}`, negativos.length ? C.bad : C.ink],
   ];
   const filasKpi = [];
   for (let i = 0; i < kpis.length; i += 3) filasKpi.push(`<tr>${kpis.slice(i, i + 3).map((k) => kpi(...k)).join('')}</tr>`);
@@ -183,6 +186,12 @@ async function armarReporte(pool, turnoId, h) {
   cuerpo.push(seccion('Descuentos', descMesas.length ? tabla([['Hora'], ['Mesa'], ['Vinos', 1], ['Platos', 1], ['Total', 1], ['Monto', 1], ['Cobró']],
     descMesas.map((x) => `<tr>${td(hora(x.hora))}${td(esc(x.mesa))}${td(x.vinos ? x.vinos + '%' : '—', 1)}${td(x.platos ? x.platos + '%' : '—', 1)}${td(x.total ? x.total + '%' : '—', 1)}${td(plata(x.monto), 1)}${td(esc(x.por))}</tr>`),
     [['Total'], [''], [plata(desc.vinos), 1], [plata(desc.platos), 1], [plata(desc.total), 1], [plata(descuentos), 1], ['']]) : vacio('No hubo descuentos.')));
+  if (facturas.length) {
+    const nro = (f) => f.numero ? `${f.letra} ${String(f.pto_vta).padStart(5, '0')}-${String(f.numero).padStart(8, '0')}` : `${f.letra} (pendiente)`;
+    cuerpo.push(seccion('Mesas facturadas', tabla([['Hora'], ['Mesa'], ['Comprobante'], ['Cliente'], ['Total', 1]],
+      facturas.map((f) => `<tr>${td(hora(f.emitida_at || f.created_at))}${td(esc(f.mesa))}${td(esc(nro(f)) + (f.ambiente !== 'produccion' ? ` <span style="color:${C.mut};font-size:12px">(prueba)</span>` : ''))}${td(esc(f.receptor || 'Consumidor final'))}${td(plata(f.total), 1)}</tr>`),
+      [['Total facturado'], [''], [''], [''], [plata(facturado), 1]]), 'Facturas electrónicas emitidas con ARCA en este turno. Las pendientes se mandan solas cuando vuelve la conexión.'));
+  }
   if (notasCredito.length) cuerpo.push(seccion('Notas de crédito', notasCredito.length ? tabla([['Hora'], ['Mesa'], ['Motivo'], ['Hizo'], ['Monto', 1]],
     notasCredito.map((x) => `<tr>${td(hora(x.hora))}${td(esc(x.mesa))}${td(esc(x.motivo || '—'))}${td(esc(x.por || '—'))}${td(plata(x.monto), 1, `font-weight:600;color:${C.bad}`)}</tr>`),
     [['Total'], [''], [''], [''], [plata(ncTotal), 1]]) : vacio('No hubo notas de crédito.'), 'Las hace solo el encargado en la PC principal, siempre con el motivo. Ya están restadas de las ventas.'));

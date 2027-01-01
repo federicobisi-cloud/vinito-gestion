@@ -165,6 +165,8 @@ function vFacturacion() {
     ${caja('Total del turno (cobrado + a cobrar)', r.cobrado + r.abiertas.total - r.abiertas.pagado, '', 'var(--wine)')}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">${caja('Efectivo', efectivo)}${caja('Tarjeta (débito y crédito)', tarjeta, TARJETA.filter((k) => md[k]).map((k) => `${k} ${money(md[k])}`).join(' · '))}</div>
     ${otros.length ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">${otros.map(([k, v]) => caja(esc(k), v)).join('')}</div>` : ''}
+    ${(() => { const fs = r.cerradas.filter((c) => c.factura && c.factura.estado === 'emitida'); const pend = r.cerradas.filter((c) => c.factura && c.factura.estado === 'pendiente').length;
+      return (S.arca && S.arca.activo) || fs.length ? caja('Facturado con ARCA', fs.reduce((a, c) => a + c.factura.total, 0), `${fs.length} ${fs.length === 1 ? 'mesa facturada' : 'mesas facturadas'}${pend ? ` · ${pend} pendiente${pend > 1 ? 's' : ''}` : ''}`, 'var(--ink)') : ''; })()}
     <p class="note" style="margin:0">Lo cobrado incluye pagos parciales de mesas que siguen abiertas. Los consumos internos no suman.</p>
     <button class="btn2" onclick="U.fact=false;ir('caja')">Ver mesas cerradas</button></div></div>`;
 }
@@ -610,10 +612,12 @@ function vCaja() {
 // ---------- factura electrónica (ARCA) ----------
 // elegir el comprobante: sin factura, consumidor final (B) o con CUIT (A, o B si es exento)
 function vElegirFactura(p, ref) {
+  // en el cobro aparece minimizado: se despliega tocando "Facturar"
+  if (ref === 'U.pago' && p.fac === 'no') return `<div id="facBox"><button class="btn2" style="width:100%;min-height:44px;display:flex;justify-content:space-between;align-items:center" onclick="U.pago.fac='cf';render()"><span><b>Facturar</b> <span class="mut" style="font-size:12px">· factura electrónica${S.arca.prueba ? ' (prueba)' : ''}</span></span><span aria-hidden="true">▾</span></button></div>`;
   const op = [['no', 'Sin factura', 'Solo el ticket'], ['cf', 'Factura B', 'Consumidor final'], ['cuit', 'Con CUIT', 'Factura A o B']];
   return `<div id="facBox" style="display:flex;flex-direction:column;gap:8px;border:1.5px solid transparent;border-radius:10px;padding:4px">
-    <b style="font-size:13px" class="mut">Factura electrónica${S.arca.prueba ? ' <span style="color:var(--amb)">· modo prueba</span>' : ''}</b>
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${op.map(([v, l, d]) => `<button class="pill ${p.fac === v ? 'on' : ''}" style="border-radius:10px;min-height:54px" onclick="${ref}.fac='${v}';render()">${l}<br><small>${d}</small></button>`).join('')}</div>
+    <div class="row-between"><b style="font-size:13px" class="mut">Factura electrónica${S.arca.prueba ? ' <span style="color:var(--amb)">· modo prueba</span>' : ''}</b>${ref === 'U.pago' ? `<button class="mini" onclick="U.pago.fac='no';render()">No facturar ✕</button>` : ''}</div>
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">${op.filter(([v]) => v !== 'no').map(([v, l, d]) => `<button class="pill ${p.fac === v ? 'on' : ''}" style="border-radius:10px;min-height:54px" onclick="${ref}.fac='${v}';render()">${l}<br><small>${d}</small></button>`).join('')}</div>
     ${p.fac === 'cuit' ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
       <label class="lbl">CUIT<input class="fld" id="fCuit" inputmode="numeric" placeholder="30-00000000-0" value="${esc(p.fCuit)}" oninput="${ref}.fCuit=this.value"></label>
       <label class="lbl">Condición frente al IVA<select class="fld" onchange="${ref}.fCond=this.value;render()">${[['ri', 'Responsable Inscripto (A)'], ['mono', 'Monotributista (A)'], ['exento', 'Exento (B)']].map(([v, l]) => `<option value="${v}" ${p.fCond === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
@@ -648,7 +652,7 @@ function vFacturar() {
   if (f.fac === 'no') f.fac = 'cf';
   return `<div class="modal" onclick="if(event.target===this){U.facturar=null;render()}"><div class="dlg" role="dialog" aria-label="Facturar mesa">
     <div class="row-between"><h2 class="h2" style="font-size:22px">Facturar ${esc(nombreUI(mesaDe(c.mesa_id), c))}</h2><b style="font-family:'Space Grotesk';font-size:26px">${money(c.total)}</b></div>
-    ${vElegirFactura(f, 'U.facturar').replace(/<button class="pill [^"]*"[^>]*onclick="U\.facturar\.fac='no';render\(\)">[\s\S]*?<\/button>/, '')}
+    ${vElegirFactura(f, 'U.facturar')}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn big" style="background:#fff;color:var(--ink);border:1.5px solid #DDD5CC" onclick="U.facturar=null;render()">Cancelar</button>
     <button class="btn w big" onclick="confirmarFacturar()">Emitir factura</button></div></div></div>`;
 }
@@ -745,7 +749,7 @@ function vCerradas() {
   if (!r) { if (!U.cargandoRes) { U.cargandoRes = true; setTimeout(() => cargarResumen().finally(() => { U.cargandoRes = false; }), 0); } return '<section class="card" style="flex:1 1 100%"><h2 class="h2">Mesas cerradas</h2><p class="note">Cargando…</p></section>'; }
   const cs = r.cerradas;
   const total = cs.reduce((a, c) => a + c.total, 0), cub = cs.reduce((a, c) => a + (c.interno ? 0 : c.cubiertos), 0);
-  return `<section class="card" style="flex:1 1 100%;min-width:0"><div class="row-between"><h2 class="h2" style="margin:0">Mesas cerradas del turno #${r.turno ? r.turno.numero : ''}</h2><span class="mut" style="font-size:13px">${cs.length} mesas · ${cub} cubiertos · <b style="color:var(--ink)">${money(total)}</b></span></div>
+  return `<section class="card" style="flex:1 1 100%;min-width:0"><div class="row-between"><h2 class="h2" style="margin:0">Mesas cerradas del turno #${r.turno ? r.turno.numero : ''}</h2><span class="mut" style="font-size:13px">${cs.length} mesas · ${cub} cubiertos · <b style="color:var(--ink)">${money(total)}</b>${(() => { const fs = cs.filter((c) => c.factura && c.factura.estado === 'emitida'); return fs.length ? ` · facturado <b style="color:var(--ink)">${money(fs.reduce((a, c) => a + c.factura.total, 0))}</b> (${fs.length})` : ''; })()}</span></div>
     <div style="overflow-x:auto" data-scroll="cerradas"><table class="t" style="min-width:640px"><thead><tr><th>Cierre</th><th>Mesa</th><th>Mozo</th><th class="r">Cubiertos</th><th>Forma de pago</th><th class="r">Monto</th>${S.arca && S.arca.activo ? '<th>Factura</th>' : ''}</tr></thead><tbody>
     ${cs.map((c) => `<tr><td class="mut">${horaCorta(c.cerrada_at)}</td><td><b>${esc(nombreUI(mesaDe(c.mesa_id), c))}</b>${c.nc ? ` <span style="font-size:11px;color:var(--bad)">NC ${money(c.nc)}</span>` : ''}</td><td>${esc(c.mozo || '—')}</td><td class="r">${c.interno ? '—' : c.cubiertos}</td>
       <td>${c.interno ? `<span class="mut">Consumo interno · ${esc(c.interno)}</span>` : c.pagos.map((p) => esc(p.medio) + (c.pagos.length > 1 ? ' ' + money(p.monto) : '')).join(' · ') || '—'}</td><td class="r" style="font-weight:700">${c.interno ? '—' : money(c.total)}</td>${S.arca && S.arca.activo ? `<td style="white-space:nowrap">${celdaFactura(c)}</td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="mut">Todavía no se cerró ninguna mesa en este turno.</td></tr>'}
