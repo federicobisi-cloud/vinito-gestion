@@ -802,6 +802,7 @@ module.exports = function montarCaja(app, pool, h) {
         const tot = totales(c, its.filter((i) => i.cuenta_id === c.id), c.estado === 'abierta' ? srvUnit : num(c.servicio_unit || srvUnit));
         const pagos = pgs.filter((p) => p.cuenta_id === c.id).map((p) => ({ medio: p.medio, monto: num(p.monto) }));
         if (c.estado === 'abierta') {
+          if (!pagos.length && !its.some((i) => i.cuenta_id === c.id && !i.anulado_at) && !esMesaCopa(c.mesa_id)) continue; // mesa abierta sin nada cargado
           abiertas.mesas++; abiertas.total += tot.total; abiertas.pagado += pagos.reduce((a, p) => a + p.monto, 0);
         } else {
           cerradas.push({ id: c.id, mesa_id: c.mesa_id, alias: c.alias, mozo: c.mozo || null, cubiertos: c.cubiertos || 0,
@@ -977,6 +978,9 @@ module.exports = function montarCaja(app, pool, h) {
       const t = await exigeTurno(client, local);
       const cfg = await config();
       const franja = ((cfg.turnos || {})[local] || []).find((x) => x.nombre === t.franja);
+      // las mesas que se abrieron y quedaron sin nada cargado ($0) se cierran solas: no cuentan como abiertas
+      await client.query(`UPDATE caja_cuentas c SET estado='vacia', cerrada_at=now(), cerrada_turno_id=$2, cerrada_por=$3 WHERE c.local=$1 AND c.estado='abierta' AND c.mesa_id NOT LIKE '%-COPA'
+        AND NOT EXISTS (SELECT 1 FROM caja_items i WHERE i.cuenta_id=c.id AND i.anulado_at IS NULL) AND NOT EXISTS (SELECT 1 FROM caja_pagos p WHERE p.cuenta_id=c.id)`, [local, t.id, nombre]);
       const abiertas = (await client.query("SELECT c.id, m.nombre FROM caja_cuentas c LEFT JOIN caja_mesas m ON m.id=c.mesa_id WHERE c.local=$1 AND c.estado='abierta'", [local])).rows;
       if (abiertas.length && !(franja && franja.pasa_mesas)) throw fallo(409, 'Cobrá todas las mesas antes de cerrar: ' + abiertas.map((x) => x.nombre).join(', '));
       const billetes = {};

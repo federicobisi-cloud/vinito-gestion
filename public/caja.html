@@ -175,6 +175,9 @@ const nombreUI = (m, c) => m.nombre + (c && c.alias ? ' · Mesa ' + c.alias : ''
 const esCopa = (id) => /-COPA$/.test(String(id || ''));
 const ordenSectores = () => [...new Set(S.mesas.map((m) => m.sector))].sort((a, b) => (ORDEN_SECT.indexOf(a) + 1 || 99) - (ORDEN_SECT.indexOf(b) + 1 || 99));
 const cuentaDe = (mesaId) => S.cuentas.find((c) => c.mesa_id === mesaId);
+// una mesa abierta sin productos ni pagos ($0) se ve libre: solo está ocupada cuando tiene algo cargado
+const enUso = (c) => !!c && (c.items.length > 0 || c.pagos.length > 0 || esCopa(c.mesa_id));
+const ocupadaDe = (mesaId) => { const c = cuentaDe(mesaId); return enUso(c) ? c : null; };
 const mesaDe = (id) => S.mesas.find((m) => m.id === id) || { nombre: id };
 const esAdmin = () => S && S.usuario.rol === 'admin';
 const esMozo = () => S && S.usuario.rol === 'mozo';
@@ -281,16 +284,16 @@ function vSalon() {
   const mesas = delSector.filter((m) => !m.extra), extras = delSector.filter((m) => m.extra);
   const aspect = { 'Salón azul': .94, 'Salón rojo': 1.14, 'Planta baja': 1.4, Barra: 2.6, Vereda: 1.8, Afuera: 1.8, 'Planta alta': 1.6, 'Vino por copa': 3 }[U.sector] || 1.4;
   const planMesas = mesas.map((m) => {
-    const c = cuentaDe(m.id);
+    const c = ocupadaDe(m.id);
     const cls = c ? (c.precuenta ? 'pre' : 'oc') : '';
     const mini = esCopa(m.id) ? (c ? c.items.reduce((a, i) => a + i.cantidad, 0) + ' bot.' : 'botellas para copas') : !c ? m.lugares + 'p' : c.pagos.length ? 'pagando' : '$' + Math.round(c.total / 1000) + 'k';
     return `<button class="mesa ${cls} ${U.sel === m.id ? 'sel' : ''}" aria-label="${esc(m.nombre)}" style="left:${m.x}%;top:${m.y}%;width:${m.w}%;height:${m.h}%;border-radius:${m.redonda ? '999px' : '6px'}" onclick="U.sel='${m.id}';U.mover=false;render()"><b style="font-size:${m.corto.length > 3 ? 11 : 14}px">${esc(c && c.alias ? c.alias : m.corto)}</b><small>${c && c.alias ? esc(m.corto) + ' · ' : ''}${mini}</small>${c && c.mozo ? `<small class="mz">${esc(c.mozo)}</small>` : ''}</button>`;
   }).join('');
-  const ocupadas = S.cuentas.filter((c) => !esCopa(c.mesa_id)).length;
+  const ocupadas = S.cuentas.filter((c) => !esCopa(c.mesa_id) && enUso(c)).length;
   return `<main class="salon">
   <section class="card col">
     <div class="row-between"><h2 class="h2">Mesas</h2><span class="mut" style="font-size:12px">${ocupadas} ${ocupadas === 1 ? 'ocupada' : 'ocupadas'} · ${mesas.length} en ${esc(U.sector)}</span></div>
-    <div class="seg">${sectores.map((s) => `<button class="${U.sector === s ? 'on' : ''}" onclick="elegirSector('${esc(s)}')">${esc(s)}${S.cuentas.some((c) => mesaDe(c.mesa_id).sector === s && !esCopa(c.mesa_id)) ? ' •' : ''}</button>`).join('')}</div>
+    <div class="seg">${sectores.map((s) => `<button class="${U.sector === s ? 'on' : ''}" onclick="elegirSector('${esc(s)}')">${esc(s)}${S.cuentas.some((c) => mesaDe(c.mesa_id).sector === s && !esCopa(c.mesa_id) && enUso(c)) ? ' •' : ''}</button>`).join('')}</div>
     <div class="planbox"><div class="plan" style="aspect-ratio:${aspect};width:min(100cqw, calc(100cqh * ${aspect}))">${planMesas}</div></div>
     ${extras.length || !esMozo() ? `<div class="extras">${extras.map((m) => { const c = cuentaDe(m.id); return `<button class="xmesa ${U.sel === m.id ? 'sel' : ''} ${c && c.precuenta ? 'pre' : ''}" onclick="U.sel='${m.id}';U.mover=false;render()"><b>${esc(m.nombre)}</b><small>${c ? '$' + Math.round(c.total / 1000) + 'k' : ''}</small></button>`; }).join('')}
       ${esMozo() ? '' : U.nuevaMesa ? `<span class="nmesa"><input class="fs" id="nmIn" placeholder="Nº o nombre" style="width:120px" onkeydown="if(event.key==='Enter')abrirMesaExtra();if(event.key==='Escape'){U.nuevaMesa=false;render()}"><button class="mini" style="background:var(--ink);color:#fff;border-color:var(--ink)" onclick="abrirMesaExtra()">Abrir</button><button class="mini" onclick="U.nuevaMesa=false;render()">×</button></span>` : `<button class="mini" title="Abrir una mesa con otro número, si cambió la disposición del salón" onclick="U.nuevaMesa=true;render();setTimeout(()=>{const i=document.getElementById('nmIn');i&&i.focus()},0)">+ Agregar mesa</button>`}</div>` : ''}
@@ -416,14 +419,14 @@ function vComanda() {
   const fila = (l, v, st = '') => `<div class="tl" style="${st}"><span>${l}</span><span>${v}</span></div>`;
   return `<aside class="card col">
     <div class="row-between"><h2 class="h2" style="font-size:20px">${esc(nombreUI(m, c))}</h2>
-    <span class="tag" style="background:${c ? (c.precuenta ? 'var(--ambL)' : 'var(--wineL)') : '#F1ECE6'};color:${c ? (c.precuenta ? '#5A2A05' : '#5A1526') : 'var(--mut)'}">${c ? (c.precuenta ? 'Precuenta' : 'Ocupada') : 'Libre'}</span></div>
+    <span class="tag" style="background:${enUso(c) ? (c.precuenta ? 'var(--ambL)' : 'var(--wineL)') : '#F1ECE6'};color:${enUso(c) ? (c.precuenta ? '#5A2A05' : '#5A1526') : 'var(--mut)'}">${enUso(c) ? (c.precuenta ? 'Precuenta' : 'Ocupada') : 'Libre'}</span></div>
     <div class="row-between" style="flex-wrap:wrap;gap:6px"><span class="mut" style="font-size:12px">${c ? 'Comanda #' + c.numero + ' · ' : ''}${m.lugares || ''} lugares</span>
     ${c ? `<span style="display:flex;align-items:center;gap:5px;font-size:12px" class="mut">Cubiertos <button class="qty" aria-label="Restar cubierto" onclick="cubiertos(${c.cubiertos - 1})">−</button><b style="color:var(--ink);min-width:14px;text-align:center">${c.cubiertos || '—'}</b><button class="qty" aria-label="Sumar cubierto" onclick="cubiertos(${c.cubiertos + 1})">+</button></span>` : ''}
     ${c && !esMozo() ? `<button class="mini" onclick="U.mover=!U.mover;render()">${U.mover ? 'Cancelar' : 'Mover / unir'}</button>` : ''}</div>
     ${c && m.nombrable ? `<div class="row-between" style="gap:8px"><span class="mut" style="font-size:12px">Nº de mesa</span><input class="fs" style="flex:1;max-width:220px;${c.alias ? '' : 'border-color:var(--amb);background:var(--ambL)'}" inputmode="numeric" aria-label="Número de mesa" placeholder="Poné el número" value="${esc(c.alias || '')}" onchange="ponerAlias(this.value)" onkeydown="if(event.key==='Enter')this.blur()"></div>` : ''}
     ${c ? `<div class="row-between" style="gap:8px"><span class="mut" style="font-size:12px">Mozo</span>${esMozo() ? `<b style="font-size:14px">${esc(c.mozo || 'Sin asignar')}</b>`
       : `<select class="fs" style="flex:1;max-width:220px;${c.mozo ? '' : 'border-color:var(--amb);background:var(--ambL)'}" aria-label="Mozo de la mesa" onchange="ponerMozo(this.value)"><option value="">Sin asignar</option>${[...new Set([...(S.mozos || []), ...(c.mozo ? [c.mozo] : [])])].map((x) => `<option ${c.mozo === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`}</div>` : ''}
-    ${U.mover && c ? `<div style="display:flex;gap:6px;background:var(--bg);padding:8px;border-radius:10px"><select class="fs" id="moverIn" style="flex:1"><option value="">Mesa de destino</option>${otras.map((x) => `<option value="${x.id}">${esc(x.nombre)}${cuentaDe(x.id) ? ' · ocupada (se unen)' : ' · libre'}</option>`).join('')}</select><button class="btn2" style="background:var(--ink);color:#fff" onclick="mover()">Confirmar</button></div>` : ''}
+    ${U.mover && c ? `<div style="display:flex;gap:6px;background:var(--bg);padding:8px;border-radius:10px"><select class="fs" id="moverIn" style="flex:1"><option value="">Mesa de destino</option>${otras.map((x) => `<option value="${x.id}">${esc(x.nombre)}${ocupadaDe(x.id) ? ' · ocupada (se unen)' : ' · libre'}</option>`).join('')}</select><button class="btn2" style="background:var(--ink);color:#fff" onclick="mover()">Confirmar</button></div>` : ''}
     <div class="lineas scroll" data-scroll="lineas-${U.sel}">${c && c.items.length ? lineas : `<div class="vacio mut">${c ? 'Sin productos.' : 'Mesa libre. Tocá un producto para abrirla.'}</div>`}</div>
     ${c ? `<div class="pie">
       ${c.items.length && !esMozo() ? `<div class="dsels">${dSel('desc_vinos', 'Desc. vinos', c.desc_vinos)}${dSel('desc_resto', 'Desc. platos', c.desc_resto)}${dSel('desc_total', 'Desc. total', c.desc_total)}</div>` : ''}
@@ -764,7 +767,7 @@ function registrarOp() {
 // ---------- cierre (arqueo a ciegas) ----------
 function abrirCierre() { U.cierre = { b: {}, monedas: '', deja: '' }; render(); }
 function vCierre() {
-  const abiertas = S.cuentas.map((c) => mesaDe(c.mesa_id).nombre);
+  const abiertas = S.cuentas.filter(enUso).map((c) => mesaDe(c.mesa_id).nombre);
   const fr = S.turnos.find((t) => t.nombre === S.turno.franja) || {};
   const bloqueado = abiertas.length && !fr.pasa_mesas;
   const z = U.cierre, total = S.billetes.reduce((a, d) => a + d * (parseInt(z.b[d]) || 0), 0) + num(z.monedas);
