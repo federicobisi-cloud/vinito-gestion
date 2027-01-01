@@ -431,6 +431,21 @@ module.exports = function montarCaja(app, pool, h) {
     });
   }
 
+  // facturación con ARCA (caja-facturas.js)
+  const facturas = require('./caja-facturas')(app, pool, { config, requireCaja, requireCajaAdmin, soloEncargado, esPrincipal, MODO_LOCAL, LOCALES, fallo, err500, imprimir, datosCuenta, num });
+
+  // datos de una cuenta para imprimirla (cierre o factura)
+  async function datosCuenta(db, cuentaId) {
+    const c = (await db.query('SELECT * FROM caja_cuentas WHERE id=$1', [cuentaId])).rows[0];
+    const m0 = (await db.query('SELECT nombre FROM caja_mesas WHERE id=$1', [c.mesa_id])).rows[0] || { nombre: c.mesa_id };
+    const its = (await db.query('SELECT * FROM caja_items WHERE cuenta_id=$1 AND anulado_at IS NULL ORDER BY id', [c.id])).rows;
+    const tot = totales(c, its, await servicioDeCuenta(db, c));
+    return { mesa: nombreMesa(m0.nombre, c.alias), numero: c.numero, cubiertos: c.cubiertos,
+      lineas: [...its.map((i) => ({ cantidad: i.cantidad, nombre: i.nombre, importe: num(i.precio) * i.cantidad })),
+        ...(tot.nc_monto ? [{ cantidad: 1, nombre: 'Nota de credito', importe: -tot.nc_monto }] : [])],
+      descuentos: { vinos: num(c.desc_vinos), resto: num(c.desc_resto), total: num(c.desc_total) }, ...tot };
+  }
+
   // ---------- carta del local: vinos con stock + productos ----------
   async function carta(db, local) {
     const [vinos, prods, copas] = await Promise.all([
@@ -499,6 +514,7 @@ module.exports = function montarCaja(app, pool, h) {
         usuario: req.caja, local, medios: MEDIOS, mediosCupon: MEDIOS_CUPON, operaciones: OPERACIONES, motivos: MOTIVOS_ANULACION, billetes: BILLETES,
         sync: h.syncEstado ? h.syncEstado() : null, impresion: await estadoImpresion(local), soloLectura: !MODO_LOCAL && (cfg.modo_local || []).includes(local),
         puedeNC: req.caja.rol !== 'mozo' && (!MODO_LOCAL || esPrincipal(req)),
+        arca: req.caja.rol === 'mozo' || (MODO_LOCAL && !esPrincipal(req)) ? { activo: false } : await facturas.estadoCaja(local),
         turnos: (cfg.turnos || {})[local] || [], socios: cfg.socios || [], personal, mozos: mozosLocal, cambioSugerido: num(cfg.cambio_sugerido), servicioUnit: srvUnit,
         turno: turno && { id: turno.id, numero: turno.numero, franja: turno.franja, abierto_por: turno.abierto_por, abierto_at: turno.abierto_at, cambio_inicial: num(turno.cambio_inicial) },
         ultimoCierre: ultimo.rows[0] ? { numero: ultimo.rows[0].numero, franja: ultimo.rows[0].franja, por: ultimo.rows[0].cerrado_por, cambio: num(ultimo.rows[0].cambio_deja) } : null,
@@ -781,6 +797,7 @@ module.exports = function montarCaja(app, pool, h) {
       const its = ids.length ? (await pool.query('SELECT * FROM caja_items WHERE cuenta_id = ANY($1::int[])', [ids])).rows : [];
       const pgs = ids.length ? (await pool.query('SELECT cuenta_id, medio, monto, created_at FROM caja_pagos WHERE cuenta_id = ANY($1::int[]) ORDER BY id', [ids])).rows : [];
       const cerradas = [], abiertas = { mesas: 0, total: 0, pagado: 0 };
+      const fact = await facturas.facturasDe(cs.filter((c) => c.estado === 'cobrada').map((c) => c.id));
       for (const c of cs) {
         const tot = totales(c, its.filter((i) => i.cuenta_id === c.id), c.estado === 'abierta' ? srvUnit : num(c.servicio_unit || srvUnit));
         const pagos = pgs.filter((p) => p.cuenta_id === c.id).map((p) => ({ medio: p.medio, monto: num(p.monto) }));
@@ -789,7 +806,7 @@ module.exports = function montarCaja(app, pool, h) {
         } else {
           cerradas.push({ id: c.id, mesa_id: c.mesa_id, alias: c.alias, mozo: c.mozo || null, cubiertos: c.cubiertos || 0,
             total: c.estado === 'interna' ? 0 : pagos.reduce((a, p) => a + p.monto, 0), pagos,
-            interno: c.estado === 'interna' ? (c.interno_persona || 'Consumo interno') : null, nc: tot.nc_monto || 0, cerrada_at: c.cerrada_at, cerrada_por: c.cerrada_por });
+            interno: c.estado === 'interna' ? (c.interno_persona || 'Consumo interno') : null, nc: tot.nc_monto || 0, cerrada_at: c.cerrada_at, cerrada_por: c.cerrada_por, factura: fact.get(c.id) || null, facturable: c.estado === 'cobrada' });
         }
       }
       // lo cobrado en el turno, por medio (incluye pagos parciales de mesas todavía abiertas)
@@ -1541,7 +1558,7 @@ module.exports = function montarCaja(app, pool, h) {
   if (!MODO_LOCAL) require('./caja-sync').montarNube(app, pool, { config, reporteDeCierre, LOCALES, listo });
 
   // para pruebas y para la etapa de reportes
-  return { listo, totales, carta, efectivoEsperado, sincronizarTraslados, importarCarta, copiarAPlanillaPichincha, config, hashPass };
+  return { listo: Promise.all([listo, facturas.listo]), totales, carta, efectivoEsperado, sincronizarTraslados, importarCarta, copiarAPlanillaPichincha, config, hashPass };
 };
 module.exports.hashPass = hashPass;
 module.exports.checkPass = checkPass;

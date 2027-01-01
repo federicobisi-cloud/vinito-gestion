@@ -31,8 +31,9 @@ const TABLAS_PUSH = {
   caja_copas_abiertas: ['local', 'vino_id'],
   vino_movimientos: ['id'],
   caja_fichadas: ['id'],
+  caja_facturas: ['id'],
 };
-const CON_LOCAL = ['caja_turnos', 'caja_mesas', 'caja_cuentas', 'caja_copas_abiertas', 'vino_movimientos', 'caja_fichadas'];
+const CON_LOCAL = ['caja_turnos', 'caja_mesas', 'caja_cuentas', 'caja_copas_abiertas', 'vino_movimientos', 'caja_fichadas', 'caja_facturas'];
 
 // cada local puede tener su propia clave (CAJA_SYNC_TOKEN_WHEELWRIGHT, CAJA_SYNC_TOKEN_PICHINCHA);
 // CAJA_SYNC_TOKEN sirve como clave común (la que se cargó primero, para Wheelwright)
@@ -97,7 +98,12 @@ function montarNube(app, pool, d) {
         pool.query('SELECT vino_id, COALESCE(SUM(cantidad),0) AS stock FROM vino_movimientos WHERE local=$1 AND NOT (id >= $2 AND id < $3) GROUP BY vino_id', [local, off, off + RANGO]),
         pool.query('SELECT id, nombre, dni, activo FROM caja_personal').catch(() => ({ rows: [] })),
       ]);
-      const out = { config: cfg.rows, usuarios: us.rows, productos: pr.rows, mesas: ms.rows, vinos: vs.rows, vino_locales: vl.rows, ubicaciones: ub.rows, stock: st.rows, personal: pe.rows, hora: new Date().toISOString() };
+      // factura electrónica: la clave y los certificados de ESTE local, y la autorización vigente que haya pedido la nube
+      const [ac, at] = await Promise.all([
+        pool.query('SELECT local, key_pem, csr_pem, alias, cert_homologacion, cert_produccion FROM caja_arca_cred WHERE local=$1', [local]).catch(() => ({ rows: [] })),
+        pool.query("SELECT local, ambiente, token, sign, vence FROM caja_arca_ta WHERE local=$1 AND origen='nube' AND vence > now()", [local]).catch(() => ({ rows: [] })),
+      ]);
+      const out = { config: cfg.rows, usuarios: us.rows, productos: pr.rows, mesas: ms.rows, vinos: vs.rows, vino_locales: vl.rows, ubicaciones: ub.rows, stock: st.rows, personal: pe.rows, arca_cred: ac.rows, arca_ta: at.rows, hora: new Date().toISOString() };
       if (req.query.inicial) {
         // para arrancar: numeración de turnos y comandas, y las copas que quedaron abiertas
         const [t, c, cp] = await Promise.all([
@@ -214,7 +220,7 @@ async function disparadoresLocal(pool, local) {
   for (const t of Object.keys(TABLAS_PUSH)) {
     await pool.query(`DROP TRIGGER IF EXISTS sync_${t} ON ${t}; CREATE TRIGGER sync_${t} AFTER INSERT OR UPDATE OR DELETE ON ${t} FOR EACH ROW EXECUTE FUNCTION sync_encolar()`);
   }
-  for (const t of ['caja_turnos', 'caja_cuentas', 'caja_items', 'caja_pagos', 'caja_movimientos', 'vino_movimientos', 'caja_fichadas']) {
+  for (const t of ['caja_turnos', 'caja_cuentas', 'caja_items', 'caja_pagos', 'caja_movimientos', 'vino_movimientos', 'caja_fichadas', 'caja_facturas']) {
     await pool.query(`SELECT setval(pg_get_serial_sequence('${t}','id'), GREATEST($1, (SELECT COALESCE(MAX(id),0) FROM ${t})))`, [off]);
   }
 }
@@ -255,6 +261,8 @@ function iniciarLocal(pool, { local, nube, token, log = console }) {
       for (const u of d.ubicaciones || []) await upsert(client, cols, 'vino_ubicaciones', ['vino_id', 'local'], u);
       for (const u of d.usuarios) await upsert(client, cols, 'caja_usuarios', ['id'], u);
       for (const p of d.personal || []) await upsert(client, cols, 'caja_personal', ['id'], p);
+      for (const c of d.arca_cred || []) if (c.local === local) await upsert(client, cols, 'caja_arca_cred', ['local'], c);
+      for (const t of d.arca_ta || []) if (t.local === local) await upsert(client, cols, 'caja_arca_ta', ['local', 'ambiente', 'origen'], { ...t, origen: 'nube' });
       for (const p of d.productos) await upsert(client, cols, 'caja_productos', ['id'], p);
       for (const m of d.mesas) await upsert(client, cols, 'caja_mesas', ['id'], m);
       // stock que viene de la nube: una fila "nube" por vino (id negativo, no se sube)

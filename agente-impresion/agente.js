@@ -28,7 +28,7 @@ const log = (...a) => console.log(new Date().toLocaleTimeString('es-AR'), ...a);
 const ESC = 0x1b, GS = 0x1d;
 // página de códigos PC850 para que salgan tildes y eñes
 const CP850 = { 'á': 0xa0, 'é': 0x82, 'í': 0xa1, 'ó': 0xa2, 'ú': 0xa3, 'ñ': 0xa4, 'Ñ': 0xa5, 'ü': 0x81, 'Ü': 0x9a,
-  'Á': 0xb5, 'É': 0x90, 'Í': 0xd6, 'Ó': 0xe0, 'Ú': 0xe9, '¿': 0xa8, '¡': 0xad, '°': 0xf8, '·': 0xfa, '×': 0x9e };
+  'Á': 0xb5, 'É': 0x90, 'Í': 0xd6, 'Ó': 0xe0, 'Ú': 0xe9, '¿': 0xa8, '¡': 0xad, '°': 0xf8, '·': 0xfa, '×': 0x9e, 'º': 0xa7, 'ª': 0xa6 };
 function texto(s) {
   const out = [];
   for (const ch of String(s == null ? '' : s)) {
@@ -61,6 +61,15 @@ class Ticket {
   cortar() { return this.raw(0x0a, 0x0a, 0x0a, GS, 0x56, 0x42, 0x00); } // avanza y corta
   // chicharra de la comandera (ESC B n t: n pitidos de t × 50 ms). Las que no tienen chicharra lo ignoran
   sonar(veces = 3, largo = 3) { return this.raw(ESC, 0x42, veces, largo); }
+  // código QR (modelo 2) para la factura electrónica
+  qr(datos, tam = 5) {
+    const d = Buffer.from(String(datos), 'ascii'), n = d.length + 3;
+    return this.raw(GS, 0x28, 0x6b, 4, 0, 0x31, 0x41, 0x32, 0x00) // modelo 2
+      .raw(GS, 0x28, 0x6b, 3, 0, 0x31, 0x43, tam) // tamaño del módulo
+      .raw(GS, 0x28, 0x6b, 3, 0, 0x31, 0x45, 0x31) // corrección de errores M
+      .raw(GS, 0x28, 0x6b, n & 0xff, n >> 8, 0x31, 0x50, 0x30, ...d) // guarda los datos
+      .raw(GS, 0x28, 0x6b, 3, 0, 0x31, 0x51, 0x30); // imprime
+  }
   buffer() { return Buffer.concat(this.partes); }
 }
 function partir(s, ancho) {
@@ -112,6 +121,41 @@ function armar(item) {
       for (const p of c.pagos || []) t.dos(p.medio, plata(p.monto));
       t.linea('Cobró: ' + (c.usuario || ''));
     } else t.centro(true).linea('No válido como factura').centro(false);
+  } else if (tipo === 'factura') {
+    const e = c.emisor || {}, r = c.receptor || {};
+    const nro = String(c.pto_vta || 0).padStart(5, '0') + '-' + String(c.numero || 0).padStart(8, '0');
+    const f = String(c.fecha || ''), fecha = f.length === 8 ? `${f.slice(6, 8)}/${f.slice(4, 6)}/${f.slice(0, 4)}` : f;
+    const vto = String(c.cae_vto || ''), fvto = vto.length === 8 ? `${vto.slice(6, 8)}/${vto.slice(4, 6)}/${vto.slice(0, 4)}` : vto;
+    t.centro(true);
+    if (c.prueba) t.negrita(true).linea('*** PRUEBA · SIN VALIDEZ FISCAL ***').negrita(false);
+    t.negrita(true).grande(true).linea(e.fantasia || 'VINITO').grande(false).linea(e.razon_social || '').negrita(false);
+    if (e.domicilio) t.envuelto(e.domicilio);
+    const cuit = String(e.cuit || '').replace(/\D/g, ''), cuitF = cuit.length === 11 ? `${cuit.slice(0, 2)}-${cuit.slice(2, 10)}-${cuit.slice(10)}` : cuit;
+    t.linea('CUIT ' + cuitF + (e.iibb ? ' · IIBB ' + e.iibb : ''));
+    if (e.inicio) t.linea('Inicio de actividades: ' + e.inicio);
+    t.linea(e.condicion || 'IVA Responsable Inscripto').sep();
+    t.negrita(true).grande(true).linea('FACTURA ' + (c.letra || '')).grande(false).linea('Cód. ' + (c.codigo || '')).negrita(false);
+    t.linea('Nº ' + nro).linea('Fecha: ' + fecha).centro(false).sep();
+    if (r.cf && !r.doc) t.negrita(true).linea('A CONSUMIDOR FINAL').negrita(false);
+    else {
+      if (r.nombre) t.envuelto(r.nombre);
+      if (r.doc) t.linea(r.doc);
+      t.linea(r.condicion || '');
+    }
+    t.linea(`${c.mesa || ''} · Comanda #${c.comanda || ''}`).sep();
+    for (const l of c.lineas || []) t.dos(`${l.cantidad} x ${l.nombre}`, plata(l.importe));
+    const d = c.descuentos || {};
+    if (d.vinos) t.dos(`Descuento vinos ${d.vinos}%`, plata(-c.desc_vinos_monto));
+    if (d.resto) t.dos(`Descuento platos ${d.resto}%`, plata(-c.desc_resto_monto));
+    if (d.total) t.dos(`Descuento al total ${d.total}%`, plata(-c.desc_total_monto));
+    if (c.servicio) t.dos(`Servicio de mesa ${c.cubiertos} x ${plata(c.servicio_unit)}`, plata(c.servicio));
+    t.sep();
+    const p2 = (n) => '$ ' + Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (c.letra === 'A') { t.dos('Neto gravado', p2(c.neto)); t.dos('IVA 21%', p2(c.iva)); }
+    t.negrita(true).alto(true).dos('TOTAL', p2(c.total)).alto(false).negrita(false);
+    if (c.letra !== 'A') { t.linea('Régimen de Transparencia Fiscal al').linea('Consumidor (Ley 27.743)'); t.dos('IVA contenido', p2(c.iva)); }
+    t.sep().dos('CAE', String(c.cae || '')).dos('Vto. CAE', fvto);
+    if (c.qr) t.centro(true).linea('').qr(c.qr).linea('').linea('Comprobante autorizado por ARCA').centro(false);
   } else if (tipo === 'operacion') {
     t.centro(true).negrita(true).linea('OPERACIÓN DE CAJA').negrita(false).linea(hora(c.hora)).centro(false).sep();
     t.negrita(true).linea(c.operacion || '').negrita(false);
