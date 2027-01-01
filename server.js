@@ -1787,6 +1787,8 @@ app.post('/api/vinos/consumo-planillas/escribir', requireAdmin, async (req, res)
 // ---------- CAJA (POS) de los locales: rutas en caja.js ----------
 // vinos nuevos en Pichincha por traslados: se agregan solos a sus planillas de costos y stock
 const planillasPich = require('./traslados-planillas')(pool, { num, norm, claveVino, plata, parseSheetUrl, leerHoja, leerLibro, leerPestanas, columnasCatalogo, columnasStock, pestanasDeConteo, sheetsClient });
+// vinos nuevos y precios de la planilla de costos → sistema, caja y carta online, sin tocar el stock
+require('./vinos-auto')(app, pool, { norm, claveVino, plata, capitalizar, vincularLocal, leerHoja, columnasCatalogo, sheetsClient });
 require('./caja')(app, pool, { num, norm, claveVino, plata, vincularLocal, leerHoja, columnasCatalogo, sheetsClient, serviceAccountEmail, leerTraslados, resolvedorVinos, marcarSkuUnicos, planillasPich });
 
 app.get(['/stock', '/stock/'], (req, res) => {
