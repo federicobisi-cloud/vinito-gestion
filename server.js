@@ -1677,6 +1677,15 @@ async function consumoPlanillas(local) {
     else if (!e.fecha) avisos.push(`REPO fila ${e.fila}: falta la fecha (no se cuenta)`);
     else if (!e.cantidad) avisos.push(`REPO fila ${e.fila}: falta la cantidad`);
   });
+  // lo que el sistema agregó a la pestaña (RECIENTE W A P) después del conteo no es parte de lo contado:
+  // entra al período siguiente como traslado
+  if (local === TRASLADO.destino) {
+    const extra = await planillasPich.agregadasDespuesDelConteo(conteos);
+    conteos.forEach((c, k) => porConteo[k].forEach((r) => {
+      const id = c.title + '|' + String(r.key).replace(/^id:/, ''), q = extra.get(id);
+      if (q) { const d = Math.min(q, r.stock); r.stock -= d; extra.set(id, q - d); }
+    }));
+  }
   const sumar = (m, k, q) => m.set(k, (m.get(k) || 0) + q);
   const periodos = [];
   for (let k = 1; k < conteos.length; k++) {
@@ -1776,7 +1785,9 @@ app.post('/api/vinos/consumo-planillas/escribir', requireAdmin, async (req, res)
 });
 
 // ---------- CAJA (POS) de los locales: rutas en caja.js ----------
-require('./caja')(app, pool, { num, norm, claveVino, plata, vincularLocal, leerHoja, columnasCatalogo, sheetsClient, serviceAccountEmail, leerTraslados, resolvedorVinos, marcarSkuUnicos });
+// vinos nuevos en Pichincha por traslados: se agregan solos a sus planillas de costos y stock
+const planillasPich = require('./traslados-planillas')(pool, { num, norm, claveVino, plata, parseSheetUrl, leerHoja, leerLibro, leerPestanas, columnasCatalogo, columnasStock, pestanasDeConteo, sheetsClient });
+require('./caja')(app, pool, { num, norm, claveVino, plata, vincularLocal, leerHoja, columnasCatalogo, sheetsClient, serviceAccountEmail, leerTraslados, resolvedorVinos, marcarSkuUnicos, planillasPich });
 
 app.get(['/stock', '/stock/'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'stock.html'));

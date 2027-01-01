@@ -5,7 +5,7 @@
 // y su stock es la suma de `vino_movimientos` de cada local: la caja agrega 'venta' (botella cerrada)
 // y 'copa' (botella abierta para servir copas). El conteo semanal sigue corrigiendo con 'ajuste'.
 // Los traslados de la planilla "vinos de wheel a Pich" se pasan a 'transferencia' (baja en
-// Wheelwright, alta en Pichincha) y los vinos que Pichincha no tenía se copian a su planilla de costos.
+// Wheelwright, alta en Pichincha) y los vinos que Pichincha no tenía se agregan a sus planillas de costos y stock.
 // Las contraseñas de caja se guardan con scrypt: el repo es público, nunca van en el código.
 // =====================================================================
 const crypto = require('crypto');
@@ -1432,9 +1432,16 @@ module.exports = function montarCaja(app, pool, h) {
   });
 
   // ---------- traslados Wheelwright → Pichincha ----------
+  const planillasPich = h.planillasPich;
   // Cada celda de viaje de la planilla de traslados (pestaña del mes, columna con la fecha) se pasa una sola vez
   // como 'transferencia'. Si la cantidad de una celda se corrige, se pasa la diferencia.
-  async function sincronizarTraslados() {
+  // Los vinos que Pichincha no tenía se agregan a sus planillas de costos y de stock (traslados-planillas.js).
+  let trasladosEnCurso = null; // el botón y la pasada automática nunca corren a la vez
+  function sincronizarTraslados() {
+    if (!trasladosEnCurso) trasladosEnCurso = pasarTraslados().finally(() => { trasladosEnCurso = null; });
+    return trasladosEnCurso;
+  }
+  async function pasarTraslados() {
     const cfg = await config();
     const desde = cfg.traslados_desde || hoyAR();
     const pr = await pool.query("SELECT local, tipo, url FROM vino_planillas WHERE url IS NOT NULL AND url<>''");
@@ -1445,80 +1452,50 @@ module.exports = function montarCaja(app, pool, h) {
     const R = resolvedorVinos(vinos);
     filas.forEach((r) => { const v = R.porSku(r); if (v) R.aprender(r, v); });
     const out = { leidos: filas.length, aplicados: 0, nuevosEnPichincha: [], sinReconocer: [] };
+    // un vino que está en dos filas de la misma pestaña (ej. una con SKU y otra sin) es un solo traslado: se suman
+    const viajes = new Map();
+    for (const r of filas) {
+      const v = R.resolver(r);
+      if (!v) { out.sinReconocer.push(`${r.hoja} · ${r.etiqueta || r.sku}`); continue; }
+      const clave = `${norm(r.hoja)}|${r.fecha}|${v.id}`;
+      const x = viajes.get(clave) || { clave, v, hoja: r.hoja, fecha: r.fecha, cantidad: 0 };
+      x.cantidad += num(r.cantidad);
+      viajes.set(clave, x);
+    }
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       const enPich = new Set((await client.query("SELECT vino_id FROM vino_locales WHERE local='Pichincha'")).rows.map((r) => r.vino_id));
-      for (const r of filas) {
-        const v = R.resolver(r);
-        if (!v) { out.sinReconocer.push(`${r.hoja} · ${r.etiqueta || r.sku}`); continue; }
-        const clave = `${norm(r.hoja)}|${r.fecha}|${v.id}`;
+      for (const { clave, v, hoja, fecha, cantidad } of viajes.values()) {
         const prev = (await client.query('SELECT cantidad FROM caja_traslados_aplicados WHERE clave=$1 FOR UPDATE', [clave])).rows[0];
-        const dif = num(r.cantidad) - (prev ? num(prev.cantidad) : 0);
+        const dif = cantidad - (prev ? num(prev.cantidad) : 0);
         if (!dif) continue;
         const grupo = `trs-${clave}-${Date.now()}`;
         for (const [lc, c] of [['Wheelwright', -dif], ['Pichincha', dif]]) {
           await vincularLocal(client, v.id, lc);
           await client.query(`INSERT INTO vino_movimientos (vino_id, local, tipo, cantidad, costo_unit, fecha, nota, grupo, usuario)
             VALUES ($1,$2,'transferencia',$3,$4,$5,$6,$7,'planilla de traslados')`,
-            [v.id, lc, c, num(v.costo), r.fecha, `Traslado Wheelwright → Pichincha (${r.hoja}, ${r.fecha.slice(8, 10)}/${r.fecha.slice(5, 7)})`, grupo]);
+            [v.id, lc, c, num(v.costo), fecha, `Traslado Wheelwright → Pichincha (${hoja}, ${fecha.slice(8, 10)}/${fecha.slice(5, 7)})`, grupo]);
         }
         await client.query(`INSERT INTO caja_traslados_aplicados (clave, vino_id, cantidad, fecha) VALUES ($1,$2,$3,$4)
-          ON CONFLICT (clave) DO UPDATE SET cantidad=EXCLUDED.cantidad`, [clave, v.id, num(r.cantidad), r.fecha]);
-        if (!enPich.has(v.id)) { enPich.add(v.id); out.nuevosEnPichincha.push(v); }
+          ON CONFLICT (clave) DO UPDATE SET cantidad=EXCLUDED.cantidad`, [clave, v.id, cantidad, fecha]);
+        if (!enPich.has(v.id)) { enPich.add(v.id); out.nuevosEnPichincha.push(v.nombre); }
         out.aplicados++;
       }
       await client.query('COMMIT');
     } catch (err) { await client.query('ROLLBACK'); throw err; } finally { client.release(); }
-    // los vinos que Pichincha no tenía se copian de la planilla madre (Wheelwright costos) a la de Pichincha
-    if (out.nuevosEnPichincha.length) {
-      try { out.copiadosAPlanilla = await copiarAPlanillaPichincha(out.nuevosEnPichincha, pr.rows); }
-      catch (e) { out.errorPlanilla = e.message; }
-    }
-    out.nuevosEnPichincha = out.nuevosEnPichincha.map((v) => v.nombre);
+    // también las transferencias Wheelwright → Pichincha cargadas a mano en VINITO gestión
+    const porId = new Map(vinos.map((v) => [v.id, v]));
+    const manuales = (await pool.query(`SELECT grupo, vino_id, cantidad, to_char(fecha,'YYYY-MM-DD') AS fecha FROM vino_movimientos
+      WHERE tipo='transferencia' AND local='Pichincha' AND cantidad>0 AND grupo LIKE 'tr-%' AND fecha >= $1`, [desde])).rows
+      .filter((m) => porId.has(m.vino_id)).map((m) => ({ clave: 'mov|' + m.grupo, v: porId.get(m.vino_id), cantidad: num(m.cantidad), fecha: m.fecha }));
+    const pl = await planillasPich.procesar([...viajes.values(), ...manuales], pr.rows);
+    out.agregadosCostos = pl.enCostos.reduce((a, n) => a + n, 0);
+    out.agregadosStock = pl.enStock.reduce((a, n) => a + n, 0);
+    out.hojaStock = pl.hoja;
+    if (pl.aviso) out.aviso = pl.aviso;
+    if (pl.errores.length) { out.errorPlanilla = pl.errores.join(' · '); console.error('Traslados → planillas de Pichincha:', out.errorPlanilla); }
     return out;
-  }
-
-  async function copiarAPlanillaPichincha(vinosNuevos, planillas) {
-    const urlW = (planillas.find((r) => r.local === 'Wheelwright' && r.tipo === 'catalogo') || {}).url;
-    const urlP = (planillas.find((r) => r.local === 'Pichincha' && r.tipo === 'catalogo') || {}).url;
-    if (!urlW || !urlP) throw new Error('Faltan las planillas de costos de Wheelwright o de Pichincha');
-    const [fw, fp] = await Promise.all([leerHoja(urlW), leerHoja(urlP)]);
-    const cw = columnasCatalogo(fw), cp = columnasCatalogo(fp);
-    const cel = (f, k) => (k >= 0 && f[k] != null ? String(f[k]).trim() : '');
-    const claveFila = (f, c) => claveVino(cel(f, c.etiqueta), cel(f, c.cepa), cel(f, c.bodega));
-    const yaEnP = new Set(fp.slice(cp.h + 1).map((f) => claveFila(f, cp)));
-    const filasW = new Map(fw.slice(cw.h + 1).map((f) => [claveFila(f, cw), f]));
-    const headW = (fw[cw.h] || []).map(norm), headP = (fp[cp.h] || []).map(norm);
-    const nuevas = [];
-    for (const v of vinosNuevos) {
-      const clave = v.clave || claveVino(v.nombre, v.varietal, v.bodega);
-      if (yaEnP.has(clave)) continue;
-      const fW = filasW.get(clave);
-      const fila = headP.map((hP, k) => {
-        if (k === cp.etiqueta) return fW ? cel(fW, cw.etiqueta) : v.nombre;
-        if (k === cp.cepa) return fW ? cel(fW, cw.cepa) : v.varietal || '';
-        if (k === cp.bodega) return fW ? cel(fW, cw.bodega) : v.bodega || '';
-        if (k === cp.tipo) return fW ? cel(fW, cw.tipo) : String(v.tipo || '').toUpperCase();
-        if (k === cp.precio) return fW ? cel(fW, cw.precio) : String(num(v.precio_botella) || '');
-        if (k === cp.costo || (cp.costo < 0 && k === cp.costoAlt)) return fW ? (cel(fW, cw.costo) || cel(fW, cw.costoAlt)) : String(num(v.costo) || '');
-        if (k === cp.sku) return 'V' + String(v.id).padStart(4, '0');
-        if (k === cp.proveedor) return fW ? cel(fW, cw.proveedor) : v.proveedor || '';
-        if (k === cp.region) return fW ? cel(fW, cw.region) : v.region || '';
-        if (!fW || !hP) return '';
-        const kW = headW.indexOf(hP);
-        return kW >= 0 ? cel(fW, kW) : '';
-      });
-      nuevas.push(fila);
-      yaEnP.add(clave);
-    }
-    if (!nuevas.length) return 0;
-    const titulo = fp.hoja.title.replace(/'/g, "''");
-    await sheetsClient().spreadsheets.values.append({
-      spreadsheetId: fp.hoja.id, range: `'${titulo}'!A1`, valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS',
-      requestBody: { values: nuevas },
-    });
-    return nuevas.length;
   }
 
   app.post('/api/caja/admin/traslados/sincronizar', requireCajaAdmin, async (req, res) => {
@@ -1562,7 +1539,7 @@ module.exports = function montarCaja(app, pool, h) {
   if (!MODO_LOCAL) require('./caja-sync').montarNube(app, pool, { config, reporteDeCierre, LOCALES, listo });
 
   // para pruebas y para la etapa de reportes
-  return { listo: Promise.all([listo, facturas.listo]), totales, carta, efectivoEsperado, sincronizarTraslados, importarCarta, copiarAPlanillaPichincha, config, hashPass };
+  return { listo: Promise.all([listo, facturas.listo]), totales, carta, efectivoEsperado, sincronizarTraslados, importarCarta, config, hashPass };
 };
 module.exports.hashPass = hashPass;
 module.exports.checkPass = checkPass;
