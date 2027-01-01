@@ -654,7 +654,7 @@ async function cargarAdmin() { try { U.admin = await api('/admin/config'); } cat
 function vConfig() {
   const A = U.admin;
   if (!A) return '<div class="wrap"><p class="note">Cargando…</p></div>';
-  const tabs = [['reportes', 'Reportes de cierre'], ['productos', 'Productos de cocina y barra'], ['vinos', 'Vinos'], ['usuarios', 'Usuarios de caja'], ['personal', 'Personal y horarios'], ['general', 'Caja, turnos y mails']];
+  const tabs = [['reportes', 'Reportes de cierre'], ['productos', 'Productos de cocina y barra'], ['vinos', 'Vinos'], ['usuarios', 'Usuarios de caja'], ['personal', 'Personal y horarios'], ['ventas', 'Análisis de ventas'], ['general', 'Caja, turnos y mails']];
   let body = '';
   if (U.adminTab === 'reportes') {
     const R = U.reportes;
@@ -708,6 +708,8 @@ function vConfig() {
       <p class="note">Si el usuario ya existe en ese local, se le cambia la contraseña. Los mozos entran con un PIN de 4 números; el encargado, con una contraseña de al menos 6 caracteres. Cada local se abre solo desde sus PCs.</p></section>`;
   } else if (U.adminTab === 'personal') {
     body = vPersonal(A);
+  } else if (U.adminTab === 'ventas') {
+    body = vVentas(A);
   } else {
     const c = A.config;
     setTimeout(cargarPcs, 0);
@@ -760,6 +762,70 @@ async function quitarPc(id) { if (!confirm('¿Quitar esta PC? Ya no va a poder a
 async function volverNube(l) {
   if (!confirm(`¿Pasar la caja de ${l} a la nube? Usalo solo si la PC del local no funciona: desde ese momento se opera desde acá.`)) return;
   try { await api('/admin/config', { method: 'PUT', body: { modo_local: (A.config.modo_local || []).filter((x) => x !== l) } }); toast(l + ' vuelve a funcionar desde la nube'); await cargarAdmin(); await cargar(); } catch (e) { toast(e.message); }
+}
+// ---------- análisis de ventas (todo lo vendido queda guardado; acá se resume por período) ----------
+const hoyISO = () => new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+const V = { desde: hoyISO().slice(0, 8) + '01', hasta: hoyISO(), local: '', grupo: '', orden: 'cantidad', asc: false, datos: null, cargando: false };
+function rangoVentas(cual) {
+  const h = hoyISO(), [a, m] = h.split('-').map(Number);
+  if (cual === 'mes') { V.desde = h.slice(0, 8) + '01'; V.hasta = h; }
+  if (cual === 'pasado') { const pa = m === 1 ? a - 1 : a, pm = m === 1 ? 12 : m - 1; V.desde = `${pa}-${String(pm).padStart(2, '0')}-01`; V.hasta = new Date(Date.UTC(a, m - 1, 0)).toISOString().slice(0, 10); }
+  if (cual === '7') { V.desde = new Date(Date.now() - 3 * 3600000 - 6 * 86400000).toISOString().slice(0, 10); V.hasta = h; }
+  if (cual === 'anio') { V.desde = `${a}-01-01`; V.hasta = h; }
+  V.datos = null; cargarVentas();
+}
+async function cargarVentas() {
+  V.cargando = true;
+  try { V.datos = await api(`/admin/ventas?desde=${V.desde}&hasta=${V.hasta}${V.local ? '&local=' + encodeURIComponent(V.local) : ''}`); }
+  catch (e) { toast(e.message); V.datos = V.datos || { resumen: {}, productos: [], dias: [], mozos: [], medios: [], copa: [] }; }
+  V.cargando = false; render();
+}
+function vVentas(A) {
+  if (!V.datos) { if (!V.cargando) setTimeout(cargarVentas, 0); return '<section class="card"><h2 class="h2">Análisis de ventas</h2><p class="note">Cargando…</p></section>'; }
+  const d = V.datos, r = d.resumen || {};
+  const kpi = (t, v, sub, col) => `<div style="background:var(--bg);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;min-width:150px;flex:1"><span class="mut" style="font-size:12px;font-weight:600">${t}</span><b style="font-family:'Space Grotesk';font-size:22px;color:${col || 'var(--ink)'}">${v}</b>${sub ? `<span class="mut" style="font-size:12px">${sub}</span>` : ''}</div>`;
+  const grupos = ['Vinos (botella)', 'Copas', 'Tragos y bebidas', 'Cocina', 'Otros'].filter((g) => d.productos.some((p) => p.grupo === g));
+  const campo = { cantidad: (p) => p.cantidad, neto: (p) => p.neto, margen: (p) => p.margen == null ? -Infinity : p.margen };
+  const lista = d.productos.filter((p) => !V.grupo || p.grupo === V.grupo).sort((a, b) => (campo[V.orden](b) - campo[V.orden](a)) * (V.asc ? -1 : 1));
+  const maxDia = Math.max(1, ...d.dias.map((x) => x.ventas));
+  const csv = `${API}/admin/ventas?desde=${V.desde}&hasta=${V.hasta}${V.local ? '&local=' + encodeURIComponent(V.local) : ''}&formato=csv`;
+  // ganancia solo donde hay costos: hoy los vinos (botellas, copas y las botellas abiertas para copa)
+  const esVino = (p) => p.grupo === 'Vinos (botella)' || p.grupo === 'Copas';
+  const netoVinos = d.productos.filter(esVino).reduce((a, p) => a + p.neto, 0);
+  const costoVinos = d.productos.filter(esVino).reduce((a, p) => a + p.costo, 0) + d.copa.reduce((a, x) => a + x.costo, 0);
+  const ganancia = netoVinos - costoVinos;
+  return `<section class="card"><h2 class="h2">Análisis de ventas</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
+      <label class="lbl">Desde<input class="fld" type="date" value="${V.desde}" onchange="V.desde=this.value;V.datos=null;cargarVentas()"></label>
+      <label class="lbl">Hasta<input class="fld" type="date" value="${V.hasta}" onchange="V.hasta=this.value;V.datos=null;cargarVentas()"></label>
+      <label class="lbl">Local<select class="fld" onchange="V.local=this.value;V.datos=null;cargarVentas()"><option value="">Los dos</option>${A.locales.map((l) => `<option ${V.local === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${[['7', 'Últimos 7 días'], ['mes', 'Este mes'], ['pasado', 'Mes pasado'], ['anio', 'Este año']].map(([k, t]) => `<button class="btn2" onclick="rangoVentas('${k}')">${t}</button>`).join('')}
+      <a class="btn2" style="display:inline-flex;align-items:center;min-height:44px;text-decoration:none;color:var(--ink)" href="${csv}">Descargar planilla (Excel)</a></div>
+    <div style="display:flex;flex-wrap:wrap;gap:10px">
+      ${kpi('Ventas cobradas', money(r.ventas), `${r.mesas} mesas · ${r.cubiertos} cubiertos`, 'var(--ok)')}
+      ${kpi('Ticket promedio', money(r.ticketMesa), `por mesa · ${money(r.ticketCubierto)} por cubierto`)}
+      ${kpi('Vinos vendidos', money(netoVinos), `costo ${money(costoVinos)} · incluye botellas abiertas para copa`)}
+      ${kpi('Ganancia en vinos', money(ganancia), netoVinos ? Math.round(ganancia / netoVinos * 100) + '% de lo facturado en vinos' : '', 'var(--wine)')}
+      ${kpi('Descuentos', money(r.descuentos), `anulado ${money(r.anulados)} (${r.anuladosCant} ítems) · consumo interno a costo ${money(r.internos)}`, 'var(--bad)')}</div>
+    <p class="note" style="margin:0">Todo lo que se vende en la caja queda guardado para siempre. La ganancia se calcula donde hay costos cargados: hoy, los vinos. Cuando cargues los costos de platos y tragos, aparecen en la columna Margen.</p></section>
+  <section class="card"><div class="row-between"><h2 class="h2" style="margin:0">Productos</h2><span class="mut" style="font-size:13px">${lista.length} productos</span></div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+      <button class="pill ${!V.grupo ? 'onw' : ''}" onclick="V.grupo='';render()">Todos</button>${grupos.map((g) => `<button class="pill ${V.grupo === g ? 'onw' : ''}" onclick="V.grupo='${g}';render()">${g}</button>`).join('')}
+      <span style="flex:1"></span>
+      <label class="lbl" style="flex-direction:row;align-items:center;gap:6px">Ordenar por<select class="fld" onchange="V.orden=this.value;render()">${[['cantidad', 'Cantidad'], ['neto', 'Facturado'], ['margen', 'Margen']].map(([k, t]) => `<option value="${k}" ${V.orden === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <button class="btn2" onclick="V.asc=!V.asc;render()">${V.asc ? 'Ver más vendidos' : 'Ver menos vendidos'}</button></div>
+    <div data-scroll="ventas" style="max-height:520px;overflow:auto"><table class="t"><thead><tr><th>#</th><th>Producto</th><th>Grupo</th><th class="r">Cantidad</th><th class="r">Facturado</th><th class="r">Costo</th><th class="r">Margen</th><th class="r">Margen %</th></tr></thead><tbody>
+    ${lista.map((p, i) => `<tr><td class="mut">${i + 1}</td><td><b>${esc(p.nombre)}</b>${p.categoria ? `<br><span class="mut" style="font-size:11px">${esc(p.categoria)}</span>` : ''}</td><td class="mut" style="font-size:12px">${esc(p.grupo)}</td><td class="r"><b>${p.cantidad}</b></td><td class="r">${money(p.neto)}</td>
+      <td class="r">${p.conCosto ? money(p.costo) : '<span class="mut">sin costo</span>'}</td><td class="r" style="font-weight:600;color:${p.margen == null ? 'var(--mut)' : p.margen >= 0 ? 'var(--ok)' : 'var(--bad)'}">${p.margen == null ? '—' : money(p.margen)}</td><td class="r">${p.margen == null || !p.neto ? '—' : Math.round(p.margen / p.neto * 100) + '%'}</td></tr>`).join('') || '<tr><td colspan="8" class="mut">No hubo ventas en este período.</td></tr>'}
+    </tbody></table></div></section>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
+  <section class="card"><h2 class="h2">Ventas por día</h2>
+    <div data-scroll="dias" style="max-height:360px;overflow:auto;display:flex;flex-direction:column;gap:4px">${d.dias.map((x) => `<div style="display:grid;grid-template-columns:92px 1fr 96px;gap:8px;align-items:center;font-size:13px"><span class="mut">${new Date(x.dia + 'T12:00:00').toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit' })}</span><div style="background:var(--bg);border-radius:6px;height:18px"><div style="background:var(--wine);height:18px;border-radius:6px;width:${Math.max(2, x.ventas / maxDia * 100)}%"></div></div><b class="r">${money(x.ventas)}</b></div>`).join('') || '<p class="note">Sin ventas.</p>'}</div></section>
+  <section class="card"><h2 class="h2">Por mozo</h2><table class="t"><thead><tr><th>Mozo</th><th class="r">Mesas</th><th class="r">Cubiertos</th><th class="r">Ventas</th></tr></thead><tbody>
+    ${d.mozos.map((x) => `<tr><td><b>${esc(x.mozo)}</b></td><td class="r">${x.mesas}</td><td class="r">${x.cubiertos}</td><td class="r"><b>${money(x.ventas)}</b></td></tr>`).join('') || '<tr><td colspan="4" class="mut">—</td></tr>'}</tbody></table>
+    <h2 class="h2" style="margin-top:8px">Por medio de pago</h2><table class="t"><tbody>${d.medios.map((x) => `<tr><td>${esc(x.medio)}</td><td class="r"><b>${money(x.monto)}</b></td></tr>`).join('') || '<tr><td class="mut">—</td></tr>'}</tbody></table></section>
+  ${d.copa.length ? `<section class="card"><h2 class="h2">Botellas abiertas para vender por copa</h2><table class="t"><thead><tr><th>Vino</th><th class="r">Botellas</th><th class="r">Costo</th></tr></thead><tbody>${d.copa.map((x) => `<tr><td><b>${esc(x.nombre)}</b></td><td class="r">${x.botellas}</td><td class="r">${money(x.costo)}</td></tr>`).join('')}</tbody></table></section>` : ''}
+  </div>`;
 }
 // ---------- personal y horarios (reloj con DNI) ----------
 const H = { mes: new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 7), local: '', personal: null, datos: null, edit: null };

@@ -1168,6 +1168,89 @@ module.exports = function montarCaja(app, pool, h) {
     return m ? `${m[1]}T${m[2]}:00-03:00` : null;
   };
 
+  // ---------- análisis de ventas (admin): todo lo vendido queda guardado; esto lo resume por período ----------
+  function grupoVenta(it, origenes) {
+    if (it.tipo === 'vino_botella') return 'Vinos (botella)';
+    if (it.tipo === 'vino_copa' || it.categoria === 'Vinos por copa') return 'Copas';
+    const o = origenes.get(Number(it.ref_id)) || '';
+    if (o === 'planilla:Tragos' || o === 'planilla:Bebidas') return 'Tragos y bebidas';
+    if (o === 'planilla:Platos' || o === 'planilla:Mediodia' || it.destino === 'cocina') return 'Cocina';
+    return it.destino === 'cocina' ? 'Cocina' : 'Otros';
+  }
+  async function datosVentas(q) {
+    const fecha = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : null;
+    const hoy = hoyAR();
+    const desde = fecha(q.desde) || hoy.slice(0, 8) + '01', hasta = fecha(q.hasta) || hoy;
+    const local = LOCALES.includes(q.local) ? q.local : null;
+    const cs = (await pool.query(`SELECT * FROM caja_cuentas WHERE estado IN ('cobrada','interna')
+      AND cerrada_at >= $1::timestamptz AND cerrada_at < ($2::date + 1)::timestamptz AND ($3::text IS NULL OR local=$3)`,
+      [`${desde}T00:00:00-03:00`, hasta, local])).rows;
+    const ids = cs.map((c) => c.id);
+    const its = ids.length ? (await pool.query('SELECT * FROM caja_items WHERE cuenta_id = ANY($1::int[]) AND anulado_at IS NULL', [ids])).rows : [];
+    const pgs = ids.length ? (await pool.query('SELECT cuenta_id, medio, monto FROM caja_pagos WHERE cuenta_id = ANY($1::int[])', [ids])).rows : [];
+    const anul = (await pool.query(`SELECT i.nombre, i.precio, i.cantidad, i.anulado_motivo FROM caja_items i JOIN caja_cuentas c ON c.id=i.cuenta_id
+      WHERE i.anulado_at >= $1::timestamptz AND i.anulado_at < ($2::date + 1)::timestamptz AND ($3::text IS NULL OR c.local=$3)`, [`${desde}T00:00:00-03:00`, hasta, local])).rows;
+    const origenes = new Map((await pool.query('SELECT id, origen FROM caja_productos')).rows.map((r) => [r.id, r.origen || '']));
+    const porCuenta = new Map(); for (const i of its) { if (!porCuenta.has(i.cuenta_id)) porCuenta.set(i.cuenta_id, []); porCuenta.get(i.cuenta_id).push(i); }
+    const pagosDe = new Map(); for (const p of pgs) pagosDe.set(p.cuenta_id, (pagosDe.get(p.cuenta_id) || 0) + num(p.monto));
+    const prod = new Map(), dias = new Map(), mozos = new Map(), medios = new Map(), copa = new Map();
+    let ventas = 0, mesas = 0, cubiertos = 0, costo = 0, netoProd = 0, servicio = 0, descuentos = 0, internos = 0;
+    for (const p of pgs) { const c = cs.find((x) => x.id === p.cuenta_id); if (c && c.estado === 'cobrada') medios.set(p.medio, (medios.get(p.medio) || 0) + num(p.monto)); }
+    for (const c of cs) {
+      const lista = porCuenta.get(c.id) || [];
+      if (esMesaCopa(c.mesa_id)) {   // botellas abiertas para vender por copa: solo costo
+        for (const i of lista) { const k = i.nombre; const r = copa.get(k) || { nombre: k, botellas: 0, costo: 0 }; r.botellas += i.cantidad; r.costo += num(i.costo_unit) * i.cantidad; copa.set(k, r); costo += num(i.costo_unit) * i.cantidad; }
+        continue;
+      }
+      if (c.estado === 'interna') { internos += lista.reduce((a, i) => a + num(i.costo_unit) * i.cantidad, 0); continue; }
+      const cobrado = pagosDe.get(c.id) || 0;
+      mesas++; cubiertos += num(c.cubiertos); ventas += cobrado;
+      const tot = totales(c, lista, 0);
+      const baseNc = tot.total + tot.nc_monto, fnc = tot.nc_monto && baseNc > 0 ? Math.max(0, 1 - tot.nc_monto / baseNc) : 1;
+      const fv = (1 - num(c.desc_vinos) / 100) * (1 - num(c.desc_total) / 100) * fnc, fr = (1 - num(c.desc_resto) / 100) * (1 - num(c.desc_total) / 100) * fnc;
+      let netoMesa = 0;
+      for (const i of lista) {
+        const bruto = num(i.precio) * i.cantidad, esV = i.tipo === 'vino_botella' || i.tipo === 'vino_copa' || i.categoria === 'Vinos por copa';
+        const neto = bruto * (esV ? fv : fr), cst = num(i.costo_unit) * i.cantidad;
+        netoMesa += neto; descuentos += bruto - neto; costo += cst;
+        const k = i.tipo + ':' + i.ref_id + ':' + i.nombre;
+        const r = prod.get(k) || { nombre: i.nombre, grupo: grupoVenta(i, origenes), categoria: i.categoria || '', cantidad: 0, bruto: 0, neto: 0, costo: 0, conCosto: true, mesas: 0 };
+        r.cantidad += i.cantidad; r.bruto += bruto; r.neto += neto; r.costo += cst; r.mesas++; if (!(num(i.costo_unit) > 0)) r.conCosto = false;
+        prod.set(k, r);
+      }
+      netoProd += netoMesa; servicio += Math.max(0, cobrado - netoMesa);
+      const dia = new Date(new Date(c.cerrada_at).getTime() - 3 * 3600000).toISOString().slice(0, 10);
+      const d = dias.get(dia) || { dia, ventas: 0, mesas: 0, cubiertos: 0 }; d.ventas += cobrado; d.mesas++; d.cubiertos += num(c.cubiertos); dias.set(dia, d);
+      const mz = c.mozo || 'Sin asignar', m = mozos.get(mz) || { mozo: mz, mesas: 0, ventas: 0, cubiertos: 0 }; m.mesas++; m.ventas += cobrado; m.cubiertos += num(c.cubiertos); mozos.set(mz, m);
+    }
+    const r2 = (x) => Math.round(x);
+    const productos = [...prod.values()].map((r) => ({ ...r, bruto: r2(r.bruto), neto: r2(r.neto), costo: r2(r.costo), margen: r.conCosto ? r2(r.neto - r.costo) : null }));
+    const anulTot = anul.reduce((a, x) => a + num(x.precio) * x.cantidad, 0);
+    return { desde, hasta, local, resumen: { ventas: r2(ventas), mesas, cubiertos, ticketMesa: mesas ? r2(ventas / mesas) : 0, ticketCubierto: cubiertos ? r2(ventas / cubiertos) : 0,
+      netoProductos: r2(netoProd), servicio: r2(servicio), descuentos: r2(descuentos), costo: r2(costo), internos: r2(internos), anulados: r2(anulTot), anuladosCant: anul.length },
+      productos, dias: [...dias.values()].sort((a, b) => a.dia.localeCompare(b.dia)), mozos: [...mozos.values()].sort((a, b) => b.ventas - a.ventas),
+      medios: [...medios.entries()].map(([medio, monto]) => ({ medio, monto: r2(monto) })).sort((a, b) => b.monto - a.monto),
+      copa: [...copa.values()].map((x) => ({ ...x, costo: r2(x.costo) })).sort((a, b) => b.botellas - a.botellas) };
+  }
+  app.get('/api/caja/admin/ventas', requireCajaAdmin, async (req, res) => {
+    try {
+      const d = await datosVentas(req.query);
+      if (req.query.formato === 'csv') {
+        const q = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`, n = (v) => String(v == null ? '' : v).replace('.', ',');
+        const l = [`Ventas ${d.desde} a ${d.hasta}${d.local ? ' · ' + d.local : ' · los dos locales'}`, '',
+          ['Producto', 'Grupo', 'Categoría', 'Cantidad', 'Facturado (con descuentos)', 'Costo', 'Margen', 'Margen %'].map(q).join(';'),
+          ...d.productos.sort((a, b) => b.cantidad - a.cantidad).map((p) => [p.nombre, p.grupo, p.categoria, p.cantidad, n(p.neto), p.conCosto ? n(p.costo) : 'sin costo', p.margen == null ? '' : n(p.margen), p.margen == null || !p.neto ? '' : n(Math.round(p.margen / p.neto * 1000) / 10)].map(q).join(';')),
+          '', ['Día', 'Ventas', 'Mesas', 'Cubiertos'].map(q).join(';'), ...d.dias.map((x) => [x.dia, n(x.ventas), x.mesas, x.cubiertos].map(q).join(';')),
+          '', ['Mozo', 'Mesas', 'Cubiertos', 'Ventas'].map(q).join(';'), ...d.mozos.map((x) => [x.mozo, x.mesas, x.cubiertos, n(x.ventas)].map(q).join(';')),
+          '', ['Medio de pago', 'Monto'].map(q).join(';'), ...d.medios.map((x) => [x.medio, n(x.monto)].map(q).join(';'))];
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="ventas-${d.desde}-a-${d.hasta}${d.local ? '-' + d.local : ''}.csv"`);
+        return res.send('\ufeff' + l.join('\r\n'));
+      }
+      res.json(d);
+    } catch (err) { err500(res, err, 'Error al armar el análisis de ventas'); }
+  });
+
   app.get('/api/caja/admin/personal', requireCajaAdmin, async (req, res) => {
     try { res.json((await pool.query('SELECT id, nombre, dni, activo FROM caja_personal ORDER BY activo DESC, nombre')).rows); }
     catch (err) { err500(res, err, 'Error al cargar el personal'); }
