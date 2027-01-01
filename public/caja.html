@@ -828,7 +828,7 @@ function vVentas(A) {
   </div>`;
 }
 // ---------- personal y horarios (reloj con DNI) ----------
-const H = { mes: new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 7), local: '', personal: null, datos: null, edit: null };
+const H = { mes: new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 7), local: '', persona: '', personal: null, datos: null, edit: null, fix: null };
 async function cargarHorarios() {
   try {
     const [p, d] = await Promise.all([api('/admin/personal'), api(`/admin/fichadas?mes=${H.mes}${H.local ? '&local=' + encodeURIComponent(H.local) : ''}`)]);
@@ -837,21 +837,77 @@ async function cargarHorarios() {
   render();
 }
 const fechaHoraAR = (d) => new Date(new Date(d).getTime() - 3 * 3600000).toISOString().slice(0, 16);   // para los campos de día y hora
+// arma las jornadas (ingreso → egreso) de cada persona y marca lo que hay que corregir
+const LIMITE_JORNADA_MS = 16 * 3600000;
+function jornadasDe(fichadas) {
+  const por = new Map();
+  for (const f of fichadas) { if (f.anulada) continue; const k = f.personal_id + '|' + f.local; if (!por.has(k)) por.set(k, []); por.get(k).push(f); }
+  const out = [];
+  for (const lista of por.values()) {
+    lista.sort((a, b) => new Date(a.momento) - new Date(b.momento));
+    let abierto = null;
+    for (const f of lista) {
+      if (f.tipo === 'ingreso') {
+        if (abierto) out.push({ ...base(abierto), ingreso: abierto.momento, egreso: null, problema: 'sinEgreso' });
+        abierto = f;
+      } else if (abierto) { out.push({ ...base(abierto), ingreso: abierto.momento, egreso: f.momento, horas: (new Date(f.momento) - new Date(abierto.momento)) / 3600000 }); abierto = null; }
+      else out.push({ ...base(f), ingreso: null, egreso: f.momento, problema: 'sinIngreso' });
+    }
+    if (abierto) out.push({ ...base(abierto), ingreso: abierto.momento, egreso: null, problema: Date.now() - new Date(abierto.momento) < LIMITE_JORNADA_MS ? 'enCurso' : 'sinEgreso' });
+  }
+  return out.sort((a, b) => new Date(b.ingreso || b.egreso) - new Date(a.ingreso || a.egreso));
+  function base(f) { return { personal_id: f.personal_id, nombre: f.nombre, local: f.local, horas: 0 }; }
+}
+const diaHora = (d) => new Date(d).toLocaleString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' });
+const soloHora = (d) => new Date(d).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' });
+const soloDia = (d) => new Date(d).toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' });
+// corregir: carga la marca que falta (egreso después del ingreso, o ingreso antes del egreso)
+function vCorregir(j, key) {
+  const tipo = j.problema === 'sinIngreso' ? 'ingreso' : 'egreso';
+  const sug = j.problema === 'sinIngreso' ? new Date(new Date(j.egreso).getTime() - 8 * 3600000) : new Date(new Date(j.ingreso).getTime() + 8 * 3600000);
+  return H.fix === key ? `<span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">${tipo === 'ingreso' ? 'Entró' : 'Salió'} el <input class="fld" id="fixM" type="datetime-local" value="${fechaHoraAR(sug)}" style="min-width:190px">
+      <button class="btn2" style="background:var(--wine);color:#fff;border-color:var(--wine)" onclick="guardarFix(${j.personal_id},'${esc(j.local)}','${tipo}')">Guardar</button><button class="btn2" onclick="H.fix=null;render()">×</button></span>`
+    : `<button class="btn2" style="border-color:var(--bad);color:var(--bad)" onclick="H.fix='${key}';render();setTimeout(()=>{const i=$('#fixM');if(i)i.focus()},0)">Cargar ${tipo === 'ingreso' ? 'ingreso' : 'egreso'}</button>`;
+}
+async function guardarFix(pid, local, tipo) {
+  try { await api('/admin/fichadas', { body: { personal_id: pid, local, tipo, momento: $('#fixM').value, nota: 'Corrección de marca olvidada' } }); H.fix = null; toast('Marca cargada'); await cargarHorarios(); } catch (e) { toast(e.message); }
+}
 const horasTxt = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 function vPersonal(A) {
   if (!H.personal || !H.datos) { setTimeout(cargarHorarios, 0); return '<section class="card"><p class="note">Cargando…</p></section>'; }
   const d = H.datos;
   const csv = `${API}/admin/fichadas?mes=${H.mes}${H.local ? '&local=' + encodeURIComponent(H.local) : ''}&formato=csv`;
-  return `<section class="card"><h2 class="h2">Horarios del mes</h2>
+  const js = jornadasDe(d.fichadas).filter((j) => !H.persona || String(j.personal_id) === H.persona);
+  const errores = js.filter((j) => j.problema === 'sinEgreso' || j.problema === 'sinIngreso');
+  const gente = [...new Map(d.fichadas.map((f) => [String(f.personal_id), f.nombre])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const resumen = new Map();
+  for (const j of jornadasDe(d.fichadas)) { const k = j.personal_id + '|' + j.local; const r = resumen.get(k) || { personal_id: j.personal_id, nombre: j.nombre, local: j.local, horas: 0, dias: 0, errores: 0, enCurso: false }; r.horas += j.horas || 0; if (j.horas) r.dias++; if (j.problema === 'sinEgreso' || j.problema === 'sinIngreso') r.errores++; if (j.problema === 'enCurso') r.enCurso = true; resumen.set(k, r); }
+  const res = [...resumen.values()].filter((r) => !H.persona || String(r.personal_id) === H.persona).sort((a, b) => a.nombre.localeCompare(b.nombre) || a.local.localeCompare(b.local));
+  const totHoras = js.reduce((a, j) => a + (j.horas || 0), 0);
+  const problemaTxt = { sinEgreso: 'No marcó la salida', sinIngreso: 'No marcó la entrada', enCurso: 'Trabajando ahora' };
+  return `<section class="card"><h2 class="h2">Horarios del personal</h2>
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">
       <label class="lbl">Mes<input class="fld" type="month" value="${H.mes}" onchange="H.mes=this.value;H.datos=null;cargarHorarios()"></label>
       <label class="lbl">Local<select class="fld" onchange="H.local=this.value;H.datos=null;cargarHorarios()"><option value="">Los dos</option>${A.locales.map((l) => `<option ${H.local === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="lbl">Empleado<select class="fld" onchange="H.persona=this.value;H.fix=null;render()"><option value="">Todos</option>${gente.map(([id, nm]) => `<option value="${id}" ${H.persona === id ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select></label>
       <a class="btn2" style="display:inline-flex;align-items:center;min-height:44px;text-decoration:none;color:var(--ink)" href="${csv}">Descargar planilla (Excel)</a></div>
-    <table class="t"><thead><tr><th>Nombre</th><th>Local</th><th>Horas</th><th>Jornadas</th><th>A revisar</th></tr></thead><tbody>
-    ${d.resumen.length ? d.resumen.map((r) => { const rev = [r.enCurso ? 'trabajando ahora' : '', r.sinEgreso ? `${r.sinEgreso} ingreso${r.sinEgreso > 1 ? 's' : ''} sin egreso` : '', r.sinIngreso ? `${r.sinIngreso} egreso${r.sinIngreso > 1 ? 's' : ''} sin ingreso` : ''].filter(Boolean).join(' · ');
-      return `<tr><td><b>${esc(r.nombre)}</b></td><td>${esc(r.local)}</td><td><b>${horasTxt(r.horas)}</b></td><td>${r.jornadas}</td><td style="color:${r.sinEgreso || r.sinIngreso ? 'var(--bad)' : 'var(--mut)'}">${esc(rev || '—')}</td></tr>`; }).join('') : '<tr><td colspan="5" class="mut">Sin fichadas en este mes.</td></tr>'}</tbody></table>
-    <p class="note" style="margin:0">Cada ingreso se cierra con el egreso siguiente. Si alguien se olvidó de marcar, agregá la fichada que falta abajo o corregí la hora.</p></section>
-  <section class="card"><h2 class="h2">Fichadas</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:10px">
+      ${res.map((r) => `<button onclick="H.persona='${r.personal_id}';H.fix=null;render()" style="all:unset;cursor:pointer;flex:1;min-width:180px;background:var(--bg);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;border:1.5px solid ${r.errores ? 'var(--bad)' : 'transparent'}">
+        <b style="font-size:15px">${esc(r.nombre)}</b><span class="mut" style="font-size:12px">${esc(r.local)}${r.enCurso ? ' · trabajando ahora' : ''}</span>
+        <b style="font-family:'Space Grotesk';font-size:22px">${horasTxt(r.horas)}</b><span style="font-size:12px;color:${r.errores ? 'var(--bad)' : 'var(--mut)'};font-weight:${r.errores ? 700 : 400}">${r.dias} días${r.errores ? ` · ${r.errores} para corregir` : ''}</span></button>`).join('') || '<p class="note">Sin fichadas en este mes.</p>'}</div>
+    ${H.persona ? `<button class="btn2" style="align-self:flex-start" onclick="H.persona='';H.fix=null;render()">← Ver todos</button>` : ''}</section>
+  ${errores.length ? `<section class="card" style="border:2px solid var(--bad)"><h2 class="h2" style="color:var(--bad)">Para corregir (${errores.length})</h2>
+    <table class="t"><thead><tr><th>Empleado</th><th>Local</th><th>Entrada</th><th>Salida</th><th>Problema</th><th></th></tr></thead><tbody>
+    ${errores.map((j) => { const key = j.personal_id + '-' + (j.ingreso || j.egreso); return `<tr><td><b>${esc(j.nombre)}</b></td><td>${esc(j.local)}</td><td>${j.ingreso ? diaHora(j.ingreso) : '<b style="color:var(--bad)">— falta —</b>'}</td><td>${j.egreso ? diaHora(j.egreso) : '<b style="color:var(--bad)">— falta —</b>'}</td>
+      <td style="color:var(--bad);font-weight:600">${problemaTxt[j.problema]}</td><td>${vCorregir(j, key)}</td></tr>`; }).join('')}</tbody></table></section>` : ''}
+  <section class="card"><div class="row-between"><h2 class="h2" style="margin:0">Jornadas${H.persona ? ' de ' + esc((gente.find(([id]) => id === H.persona) || [, ''])[1]) : ''}</h2><span class="mut" style="font-size:13px">${js.filter((j) => j.horas).length} jornadas · <b style="color:var(--ink)">${horasTxt(totHoras)}</b></span></div>
+    <div data-scroll="jorn" style="max-height:440px;overflow:auto"><table class="t"><thead><tr><th>Día</th>${H.persona ? '' : '<th>Empleado</th>'}<th>Local</th><th>Entrada</th><th>Salida</th><th class="r">Horas</th><th>Estado</th></tr></thead><tbody>
+    ${js.map((j) => { const key = j.personal_id + '-' + (j.ingreso || j.egreso); const mal = j.problema === 'sinEgreso' || j.problema === 'sinIngreso'; return `<tr style="${mal ? 'background:#FCEBEB' : ''}"><td>${soloDia(j.ingreso || j.egreso)}</td>${H.persona ? '' : `<td><b>${esc(j.nombre)}</b></td>`}<td>${esc(j.local)}</td>
+      <td>${j.ingreso ? soloHora(j.ingreso) : '<b style="color:var(--bad)">falta</b>'}</td><td>${j.egreso ? soloHora(j.egreso) + (j.ingreso && soloDia(j.egreso) !== soloDia(j.ingreso) ? ' <span class="mut">(' + soloDia(j.egreso) + ')</span>' : '') : j.problema === 'enCurso' ? '<span class="mut">en curso</span>' : '<b style="color:var(--bad)">falta</b>'}</td>
+      <td class="r"><b>${j.horas ? horasTxt(j.horas) : '—'}</b></td><td>${mal ? vCorregir(j, key) : j.problema === 'enCurso' ? '<span class="mut">trabajando</span>' : '<span style="color:var(--ok)">OK</span>'}</td></tr>`; }).join('') || `<tr><td colspan="7" class="mut">Sin jornadas.</td></tr>`}
+    </tbody></table></div>
+    <p class="note" style="margin:0">Cada entrada se cierra con la salida siguiente. Si alguien se olvidó de marcar, tocá <b>Cargar egreso</b> o <b>Cargar ingreso</b>, ajustá la hora y guardá.</p></section>
+  <section class="card"><h2 class="h2">Todas las marcas${H.persona ? ' de este empleado' : ''}</h2>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;align-items:end;background:var(--bg);padding:12px;border-radius:12px">
       <label class="lbl">Persona<select class="fld" id="hfP">${H.personal.filter((p) => p.activo).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</select></label>
       <label class="lbl">Local<select class="fld" id="hfL">${A.locales.map((l) => `<option ${H.local === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -859,7 +915,7 @@ function vPersonal(A) {
       <label class="lbl">Día y hora<input class="fld" id="hfM" type="datetime-local" value="${fechaHoraAR(Date.now())}"></label>
       <button class="btn" onclick="agregarFichada()">Agregar fichada</button></div>
     <div data-scroll="fich" style="max-height:420px;overflow:auto"><table class="t"><thead><tr><th>Día y hora</th><th>Nombre</th><th>Local</th><th>Tipo</th><th>Origen</th><th></th></tr></thead><tbody>
-    ${d.fichadas.slice().reverse().map((f) => `<tr style="${f.anulada ? 'opacity:.45;text-decoration:line-through' : ''}">
+    ${d.fichadas.filter((f) => !H.persona || String(f.personal_id) === H.persona).slice().reverse().map((f) => `<tr style="${f.anulada ? 'opacity:.45;text-decoration:line-through' : ''}">
       <td>${H.edit === f.id ? `<input class="fld" id="hfE" type="datetime-local" value="${fechaHoraAR(f.momento)}" style="min-width:190px">` : new Date(f.momento).toLocaleString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' })}</td>
       <td><b>${esc(f.nombre)}</b></td><td>${esc(f.local)}</td><td>${f.tipo === 'ingreso' ? 'Ingreso' : 'Egreso'}</td><td class="mut" style="font-size:12px">${f.origen === 'admin' ? 'Cargada por ' + esc(f.usuario || 'admin') : 'Reloj'}</td>
       <td style="white-space:nowrap">${H.edit === f.id ? `<button class="btn2" onclick="guardarFichada(${f.id})">Guardar</button> <button class="btn2" onclick="H.edit=null;render()">×</button>`
