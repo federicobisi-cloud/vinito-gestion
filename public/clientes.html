@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Clientes Vinito</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f6f3ef;--card:#fff;--ink:#221a1d;--mute:#6f6267;--line:#e6dfe1;--brand:#6e1f33;--chip:#efe9eb;
+--ww:#6e1f33;--pi:#5b7f95;--ok:#2d6a4f;--bad:#a32d2d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Figtree,system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid #c9677d;outline-offset:2px}
+header{position:sticky;top:0;z-index:5;background:var(--brand);color:#fff}
+.top{max-width:1100px;margin:auto;padding:10px 14px 0}
+.tit{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.tit h1{margin:0;font-size:20px;font-weight:800}
+.tit a,.tit button{color:#fff;background:none;border:0;text-decoration:none;font-size:14px;font-weight:600;min-height:40px;display:inline-flex;align-items:center}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin-top:4px}
+.tab{flex:1 0 auto;border:0;background:#ffffff1f;color:#fff;padding:10px 12px;border-radius:12px 12px 0 0;font-weight:600;font-size:15px;min-height:44px}
+.tab[aria-selected=true]{background:var(--bg);color:var(--ink)}
+main{max-width:1100px;margin:auto;padding:14px 12px 60px}
+.fil{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.fil input[type=search]{flex:1 1 100%}
+.fil select{flex:1 1 140px}
+input:not([type=checkbox]),select,textarea{width:100%;padding:10px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);min-height:46px}
+.cta{display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--mute);font-size:14px;margin:0 2px 8px}
+.btn{border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:9px 14px;font-weight:600;font-size:15px;min-height:44px;text-decoration:none;color:var(--ink);display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn.p{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.w{background:#1f7a4d;border-color:#1f7a4d;color:#fff}
+.btn:disabled{opacity:.5}
+.link{border:0;background:none;color:var(--brand);font-weight:600;padding:8px 4px;font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:8px}
+.cli{display:block;width:100%;text-align:left}
+.l1{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.nom{font-weight:800;overflow-wrap:anywhere}
+.sub{color:var(--mute);font-size:14px;margin-top:3px}
+.cat{flex:none;font-size:13px;font-weight:600;padding:2px 9px;border-radius:99px;background:var(--chip);white-space:nowrap}
+.cat.c4{background:var(--brand);color:#fff}.cat.c3{background:#f0d5dc;color:#5a1520}.cat.c2{background:#dfe9ef;color:#2c4a5b}.cat.c1{background:#e3efe7;color:#225239}
+.vis{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;margin-top:5px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.bad{color:var(--bad)}
+.acc{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.hecho{opacity:.6}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:8px}
+.nums .card{margin:0}
+.nums b{display:block;font-size:26px;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums}
+.nums span{color:var(--mute);font-size:14px}
+h2{font-size:17px;font-weight:800;margin:0 0 10px}
+.bar{display:grid;grid-template-columns:104px 1fr 96px;gap:10px;align-items:center;font-size:14px;margin:7px 0}
+.bar i{display:block;height:16px;border-radius:0 4px 4px 0;background:var(--pi);min-width:2px}
+.bar em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{color:var(--mute);font-size:14px;margin:10px 0 0}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:8px}
+.g2 .card{margin:0}
+label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
+label.ck{display:flex;gap:10px;align-items:center;font-weight:400;font-size:15px;min-height:44px}
+label.ck input{width:20px;height:20px;flex:none;accent-color:var(--brand)}
+dialog{border:0;border-radius:18px;padding:0;width:min(560px,calc(100vw - 20px));max-height:92vh;background:var(--card);color:var(--ink)}
+dialog::backdrop{background:#0007}
+.dh{position:sticky;top:0;background:var(--card);display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.dh h2{margin:0;overflow-wrap:anywhere}
+.db{padding:12px 16px 18px}
+.vz{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:15px}
+.vz small{color:var(--mute);display:block;font-size:13px;overflow-wrap:anywhere}
+.aviso{background:#fbeaea;color:#7c2020;border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:15px}
+.vacio{text-align:center;color:var(--mute);padding:36px 10px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#221a1d;color:#fff;padding:10px 18px;border-radius:12px;display:none;z-index:99;max-width:90vw}
+</style>
+</head>
+<body>
+<header><div class="top">
+  <div class="tit"><a id="volver" href="/">‹ Gestión</a><h1>Clientes</h1><button id="act">Actualizar</button></div>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" data-t="lista">Clientes</button>
+    <button class="tab" role="tab" data-t="cumple">Cumpleaños</button>
+    <button class="tab" role="tab" data-t="stats">Estadísticas</button>
+    <button class="tab" role="tab" data-t="ajustes">Ajustes</button>
+  </div>
+</div></header>
+<main><div id="avisos"></div><div id="v"><p class="vacio">Cargando…</p></div></main>
+<dialog id="dlg"></dialog><div id="toast" role="status"></div>
+<script>
+const BASE=location.pathname.startsWith('/administracion')?'/administracion':'';
+const $=(s)=>document.querySelector(s);
+$('#volver').href=BASE||'/';
+const esc=(s)=>String(s==null?'':s).replace(/[&<>"']/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sa=(s)=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const fd=(d)=>d?d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4):'—';
+const pl=(n,s)=>n+' '+s+(n===1?'':'s');
+const MES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+const LOC={Wheelwright:['vw','--ww'],Pichincha:['vp','--pi']};
+let D=null,tab='lista',lim=60,f={q:'',local:'',cat:'',orden:'visitas'},mes=0,cumF='',stL='';
+async function api(p,o){const r=await fetch(BASE+'/api'+p,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...o});
+  const j=await r.json().catch(()=>null);if(!r.ok){const e=new Error((j&&j.error)||'No se pudo completar');e.s=r.status;throw e;}return j;}
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',3200);}
+const tot=(c)=>c.vw+c.vp, vl=(c,l)=>l?c[LOC[l][0]]:tot(c);
+const CATS=['Sin visitas','Nuevo','Recurrente','Frecuente','VIP'];
+function cat(c){const n=tot(c),g=D.config;return n>=g.vip?4:n>=g.frecuente?3:n>=g.recurrente?2:n?1:0;}
+const chip=(c)=>{const k=cat(c);return `<span class="cat c${k}">${k?'★'.repeat(k)+' ':''}${CATS[k]}</span>`;};
+const visitas=(c)=>`<div class="vis">${Object.entries(LOC).map(([l,[k,v]])=>`<span><i class="dot" style="background:var(${v})"></i>${l}: <b>${c[k]}</b></span>`).join('')}${c.ausencias?`<span class="bad">${pl(c.ausencias,'ausencia')}</span>`:''}</div>`;
+function edad(n,hoy=D.hoy){if(!n)return null;return hoy.slice(0,4)-n.slice(0,4)-(hoy.slice(5)<n.slice(5)?1:0);}
+const opts=(a,s)=>a.map(([v,t])=>`<option value="${v}"${String(v)===String(s)?' selected':''}>${t}</option>`).join('');
+const LOCOP=[['','Los dos locales'],['Wheelwright','Wheelwright'],['Pichincha','Pichincha']];
+
+async function cargar(){
+  try{D=await api('/clientes');if(!mes)mes=Number(D.hoy.slice(5,7));avisos();pintar();}
+  catch(e){$('#v').innerHTML=`<p class="vacio">${e.s===403&&/administrador puede/.test(e.message)?'Entrá a Gestión con el usuario Administrador para ver los clientes.':esc(e.message)}<br><br><a class="btn p" href="${BASE||'/'}">Ir a Gestión</a></p>`;}
+}
+function avisos(){
+  $('#avisos').innerHTML=Object.keys(LOC).filter((l)=>D.estado[l]&&D.estado[l].error).map((l)=>{const e=D.estado[l];
+    return `<div class="aviso">No se pudieron leer las reservas de ${l}. ${e.ok?'Se ven los datos del '+new Date(e.ok).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'})+'.':'Todavía no hay datos de ese local.'} Se reintenta solo cada 10 minutos.</div>`}).join('');
+}
+function pintar(){document.querySelectorAll('.tab').forEach((b)=>b.setAttribute('aria-selected',b.dataset.t===tab));({lista,cumple,stats,ajustes})[tab]();}
+document.querySelectorAll('.tab').forEach((b)=>b.onclick=()=>{tab=b.dataset.t;scrollTo(0,0);if(D)pintar();});
+
+// ---------- lista ----------
+function filtrados(){
+  const q=sa(f.q).trim(),qd=q.replace(/\D/g,'');
+  const r=D.clientes.filter((c)=>(!f.local||vl(c,f.local)>0)&&(f.cat===''||cat(c)===Number(f.cat))&&(!q||sa(c.nombre+' '+(c.email||'')).includes(q)||(qd.length>3&&(c.telefono||'').replace(/\D/g,'').includes(qd))));
+  const o={visitas:(a,b)=>vl(b,f.local)-vl(a,f.local)||(b.ultima||'').localeCompare(a.ultima||''),ultima:(a,b)=>(b.ultima||'').localeCompare(a.ultima||''),nombre:(a,b)=>(a.nombre||'').localeCompare(b.nombre||'','es')};
+  return r.sort(o[f.orden]);
+}
+function lista(){
+  $('#v').innerHTML=`<div class="fil"><input type="search" id="q" placeholder="Buscar por nombre, teléfono o mail" aria-label="Buscar" value="${esc(f.q)}">
+    <select id="fl" aria-label="Local">${opts(LOCOP,f.local)}</select>
+    <select id="fc" aria-label="Categoría">${opts([['','Todas las categorías'],...[4,3,2,1,0].map((k)=>[k,CATS[k]])],f.cat)}</select>
+    <select id="fo" aria-label="Orden">${opts([['visitas','Más visitas'],['ultima','Última visita'],['nombre','Nombre']],f.orden)}</select></div><div id="ls"></div>`;
+  $('#q').oninput=(e)=>{f.q=e.target.value;lim=60;filas();};
+  [['#fl','local'],['#fc','cat'],['#fo','orden']].forEach(([s,k])=>$(s).onchange=(e)=>{f[k]=e.target.value;lim=60;filas();});
+  filas();
+}
+function filas(){
+  const r=filtrados();
+  $('#ls').innerHTML=`<div class="cta"><span>${pl(r.length,'cliente')}</span><button class="link" id="csv">Descargar planilla</button></div>`+
+    (r.slice(0,lim).map((c)=>`<button class="card cli" data-id="${c.id}"><div class="l1"><span class="nom">${esc(c.nombre||'Sin nombre')}</span>${chip(c)}</div>${visitas(c)}
+      <div class="sub">${c.ultima?'Última visita '+fd(c.ultima):'Todavía sin visitas'}${c.proxima?' · Reservó para el '+fd(c.proxima):''}</div></button>`).join('')||'<p class="vacio">No hay clientes con estos filtros.</p>')+
+    (r.length>lim?'<button class="btn" id="mas" style="width:100%">Ver más</button>':'');
+  const m=$('#mas');if(m)m.onclick=()=>{lim+=100;filas();};
+  $('#csv').onclick=()=>csv(r);
+}
+function csv(r){
+  // el apóstrofo evita que Excel ejecute como fórmula un dato cargado por un cliente
+  const q=(x)=>{let s=String(x==null?'':x);if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
+  const t=[['Nombre','Teléfono','Mail','Nacimiento','Edad','Género','Categoría','Visitas Wheelwright','Visitas Pichincha','Visitas total','Primera visita','Última visita','Ausencias','No contactar','Notas'],
+    ...r.map((c)=>[c.nombre,c.telefono,c.email,c.nacimiento&&fd(c.nacimiento),edad(c.nacimiento),{F:'Mujer',M:'Hombre',X:'Otro'}[c.genero]||'',CATS[cat(c)],c.vw,c.vp,tot(c),c.primera&&fd(c.primera),c.ultima&&fd(c.ultima),c.ausencias,c.no_contactar?'Sí':'',c.notas])].map((l)=>l.map(q).join(';')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+t],{type:'text/csv'}));a.download='clientes-vinito-'+D.hoy+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+document.addEventListener('click',(e)=>{const b=e.target.closest('[data-id]');if(b)ficha(Number(b.dataset.id));});
+
+// ---------- ficha ----------
+const EST={asistio:'Asistió',no_asistio:'No asistió',cancelada:'Cancelada'};
+async function ficha(id){
+  const c=D.clientes.find((x)=>x.id===id),d=$('#dlg');
+  d.innerHTML=`<div class="dh"><h2>${esc(c.nombre)}</h2><button class="btn" id="cx">Cerrar</button></div><div class="db">
+    <div class="l1">${chip(c)}<span class="sub">${c.nacimiento?edad(c.nacimiento)+' años':''}</span></div>${visitas(c)}
+    <div class="sub">${esc(c.telefono||'Sin teléfono')}<br>${esc(c.email||'Sin mail')}</div>
+    <h2 style="margin-top:18px">Historial</h2><div id="hs" class="sub">Cargando…</div>
+    <h2 style="margin-top:20px">Datos</h2>
+    <label for="en">Nombre</label><input id="en" value="${esc(c.nombre)}">
+    <label for="eb">Fecha de nacimiento</label><input id="eb" type="date" value="${c.nacimiento||''}">
+    <label for="eg">Género</label><select id="eg">${opts([['',c.generoManual?'Según el nombre':'Según el nombre ('+({F:'mujer',M:'hombre'}[c.genero]||'no se reconoce')+')'],['F','Mujer'],['M','Hombre'],['X','Otro']],c.generoManual?c.genero:'')}</select>
+    <label for="et">Notas</label><textarea id="et" rows="3" placeholder="Gustos, mesa preferida, vinos…">${esc(c.notas||'')}</textarea>
+    <label class="ck"><input type="checkbox" id="ec"${c.no_contactar?' checked':''}> No contactar para promociones</label>
+    <button class="btn p" id="eg2" style="width:100%">Guardar</button></div>`;
+  d.showModal();d.scrollTop=0;$('#cx').onclick=()=>d.close();
+  $('#eg2').onclick=async(e)=>{e.target.disabled=true;try{await api('/clientes/'+id,{method:'PUT',body:JSON.stringify({nombre:$('#en').value,nacimiento:$('#eb').value,genero:$('#eg').value,notas:$('#et').value,no_contactar:$('#ec').checked})});d.close();await recargar();toast('Guardado');}catch(x){toast(x.message);e.target.disabled=false;}};
+  try{const {reservas}=await api('/clientes/'+id);
+    if($('#hs'))$('#hs').outerHTML='<div>'+reservas.map((r)=>{const pas=r.fecha<D.hoy;
+      return `<div class="vz"><span><i class="dot" style="background:var(${LOC[r.local][1]})"></i><b>${fd(r.fecha)}</b> ${r.local}<small>${r.hora?esc(r.hora)+' hs · ':''}${r.personas?pl(r.personas,'persona'):''}${r.rating?' · Calificó '+r.rating+'/5':''}${r.comentario?' · “'+esc(r.comentario)+'”':''}</small></span><span class="${r.estado==='no_asistio'?'bad':'sub'}" style="margin:0">${EST[r.estado]||(pas?(D.config.soloMarcadas?'Sin marcar':'Visita'):'Reservada')}</span></div>`}).join('')+'</div>';
+  }catch(x){if($('#hs'))$('#hs').textContent=x.message;}
+}
+async function recargar(){const y=scrollY;D=await api('/clientes');avisos();pintar();scrollTo(0,y);}
+
+// ---------- cumpleaños ----------
+function cumple(){
+  const hm=Number(D.hoy.slice(5,7)),ha=Number(D.hoy.slice(0,4)),anio=mes<hm-6?ha+1:mes>hm+6?ha-1:ha;
+  const todos=D.clientes.filter((c)=>c.nacimiento&&Number(c.nacimiento.slice(5,7))===mes).sort((a,b)=>a.nacimiento.slice(8).localeCompare(b.nacimiento.slice(8))||tot(b)-tot(a));
+  const hecho=(c)=>D.saludos.includes(c.id+'-'+anio);
+  const r=todos.filter((c)=>cumF===''||(cumF==='p'?!hecho(c)&&!c.no_contactar:cat(c)>=Number(cumF)));
+  $('#v').innerHTML=`<div class="fil"><select id="cm" aria-label="Mes">${opts(MES.map((m,i)=>[i+1,m]),mes)}</select>
+    <select id="cf" aria-label="Filtro">${opts([['','Todos'],['p','Sin saludar'],[2,'Recurrentes o más'],[3,'Frecuentes y VIP'],[4,'Solo VIP']],cumF)}</select></div>
+    <div class="cta"><span>${todos.length} en ${MES[mes-1].toLowerCase()} de ${anio} · ${pl(todos.filter(hecho).length,'saludado')}</span><button class="link" id="em">Cambiar mensaje</button></div>`+
+  (r.map((c)=>{const h=hecho(c),msj=D.config.mensaje.replaceAll('{nombre}',(c.nombre||'').split(' ')[0]),dia=c.nacimiento.slice(8,10)+'/'+c.nacimiento.slice(5,7),hoy=dia===D.hoy.slice(8,10)+'/'+D.hoy.slice(5,7);
+    return `<div class="card ${h?'hecho':''}"><div class="l1"><span class="nom">${hoy?'Hoy':dia} · ${esc(c.nombre)}</span>${chip(c)}</div>
+    <div class="sub">Cumple ${anio-c.nacimiento.slice(0,4)} · ${pl(tot(c),'visita')}${c.ultima?' · Última '+fd(c.ultima):''}${c.proxima?' · Reservó para el '+fd(c.proxima):''}</div>
+    <div class="acc">${c.no_contactar?'<span class="sub">Pidió no recibir promociones</span>':
+      (c.wa?`<a class="btn w" target="_blank" rel="noopener" href="https://wa.me/${c.wa}?text=${encodeURIComponent(msj)}">WhatsApp</a>`:'')+
+      (c.email?`<a class="btn" href="mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent('¡Feliz cumpleaños! · Vinito')}&body=${encodeURIComponent(msj)}">Mail</a>`:'')+
+      `<button class="btn" data-sal="${c.id}" data-h="${h?0:1}">${h?'Desmarcar':'Marcar saludado'}</button>`}
+      <button class="btn" data-id="${c.id}">Ver ficha</button></div></div>`}).join('')||'<p class="vacio">No hay cumpleaños para mostrar.</p>');
+  $('#cm').onchange=(e)=>{mes=Number(e.target.value);cumple();};$('#cf').onchange=(e)=>{cumF=e.target.value;cumple();};
+  $('#em').onclick=()=>{tab='ajustes';pintar();$('#am').focus();};
+  document.querySelectorAll('[data-sal]').forEach((b)=>b.onclick=async()=>{b.disabled=true;try{await api(`/clientes/${b.dataset.sal}/saludo`,{method:'POST',body:JSON.stringify({anio,hecho:b.dataset.h==='1'})});await recargar();}catch(x){toast(x.message);b.disabled=false;}});
+}
+
+// ---------- estadísticas ----------
+function stats(){
+  const cs=D.clientes.filter((c)=>vl(c,stL)>0),n=cs.length;
+  const pc=(x,t)=>t?(x*100/t).toLocaleString('es-AR',{maximumFractionDigits:1})+'%':'—';
+  const bar=(l,x,t,color)=>`<div class="bar"><span>${l}</span><i style="width:${t?x*100/t:0}%${color?';background:var('+color+')':''}"></i><em><b>${pc(x,t)}</b> (${x})</em></div>`;
+  const g={F:0,M:0,X:0,n:0};cs.forEach((c)=>g[c.genero||'n']++);const gt=n-g.n;
+  const R=[['Menos de 18',0,17],['18 a 24',18,24],['25 a 34',25,34],['35 a 44',35,44],['45 a 54',45,54],['55 a 64',55,64],['65 o más',65,200]];
+  const ed=cs.map((c)=>edad(c.nacimiento)).filter((e)=>e!=null).sort((a,b)=>a-b);
+  const k=[1,2,3,4].map((x)=>cs.filter((c)=>cat(c)===x).length),vis=cs.reduce((s,c)=>s+vl(c,stL),0);
+  $('#v').innerHTML=`<div class="fil"><select id="sl" aria-label="Local">${opts(LOCOP,stL)}</select></div>
+  ${n?`<div class="nums"><div class="card"><b>${n.toLocaleString('es-AR')}</b><span>clientes que vinieron</span></div><div class="card"><b>${vis.toLocaleString('es-AR')}</b><span>visitas</span></div>
+    <div class="card"><b>${pc(cs.filter((c)=>vl(c,stL)>1).length,n)}</b><span>volvió al menos una vez</span></div><div class="card"><b>${pc(D.clientes.filter((c)=>c.vw&&c.vp).length,D.clientes.filter((c)=>tot(c)).length)}</b><span>conoce los dos locales</span></div></div>
+  <div class="g2"><div class="card"><h2>Mujeres y hombres</h2>${bar('Mujeres',g.F,gt)}${bar('Hombres',g.M,gt)}${g.X?bar('Otro',g.X,gt):''}
+    <p class="note">${g.n?pl(g.n,'cliente')+' sin identificar por el nombre, fuera del porcentaje. ':''}Se deduce del nombre y se corrige en cada ficha.</p></div>
+  <div class="card"><h2>Edades</h2>${R.map(([l,a,b])=>[l,ed.filter((e)=>e>=a&&e<=b).length]).filter(([l,x],i)=>i||x).map(([l,x])=>bar(l,x,ed.length)).join('')}
+    <p class="note">${ed.length?'La mitad tiene '+ed[Math.floor(ed.length/2)]+' años o menos. ':''}${n-ed.length?pl(n-ed.length,'cliente')+' sin fecha de nacimiento válida.':''}</p></div>
+  <div class="card"><h2>Categorías</h2>${[4,3,2,1].map((x)=>bar(CATS[x],k[x-1],n)).join('')}</div></div>
+  <p class="note">Los números son de quien hizo la reserva, no de sus acompañantes.</p>`:'<p class="vacio">Todavía no hay visitas.</p>'}`;
+  $('#sl').onchange=(e)=>{stL=e.target.value;stats();};
+}
+
+// ---------- ajustes ----------
+function ajustes(){
+  const g=D.config;
+  $('#v').innerHTML=`<div class="g2"><div class="card"><h2>Categorías por visitas</h2><p class="note" style="margin-top:0">Se suman las visitas de los dos locales. Con una visita es Nuevo.</p>
+    ${[['recurrente','Recurrente'],['frecuente','Frecuente'],['vip','VIP']].map(([k,t])=>`<label for="a-${k}">${t} desde (visitas)</label><input type="number" inputmode="numeric" min="2" id="a-${k}" value="${g[k]}">`).join('')}
+    <label class="ck" style="margin-top:14px"><input type="checkbox" id="as"${g.soloMarcadas?' checked':''}> Contar solo las reservas marcadas “asistió”</label>
+    <p class="note" style="margin-top:0">Sin tildar, cuenta toda reserva pasada que no se canceló ni se marcó “no asistió”.</p></div>
+  <div class="card"><h2>Mensaje de cumpleaños</h2><label for="am">Texto ({nombre} se reemplaza solo)</label><textarea id="am" rows="7">${esc(g.mensaje)}</textarea></div></div>
+  <button class="btn p" id="ag" style="width:100%;margin-top:12px">Guardar ajustes</button>
+  <p class="note">${Object.keys(LOC).map((l)=>{const e=D.estado[l]||{};return l+': '+(e.ok?pl(e.reservas,'reserva')+', actualizado '+new Date(e.ok).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}):'sin datos todavía')}).join('<br>')}</p>`;
+  $('#ag').onclick=async(e)=>{e.target.disabled=true;try{await api('/clientes-ajustes',{method:'PUT',body:JSON.stringify({recurrente:$('#a-recurrente').value,frecuente:$('#a-frecuente').value,vip:$('#a-vip').value,soloMarcadas:$('#as').checked,mensaje:$('#am').value})});await recargar();toast('Ajustes guardados');}catch(x){toast(x.message);e.target.disabled=false;}};
+}
+$('#act').onclick=async(e)=>{const b=e.target;b.disabled=true;b.textContent='Leyendo…';try{await api('/clientes-sync',{method:'POST'});await recargar();toast('Actualizado');}catch(x){toast(x.message);}b.disabled=false;b.textContent='Actualizar';};
+cargar();
+</script>
+</body>
+</html>

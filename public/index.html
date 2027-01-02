@@ -292,6 +292,7 @@ tfoot td{background:var(--bg2);border-top:0.5px solid var(--br2)}
     <button class="nav-item" onclick="nav('cheques',this)"><i class="ti ti-writing"></i><span>Cheques</span></button>
     <button class="nav-item" onclick="nav('proveedores',this)"><i class="ti ti-truck"></i><span>Proveedores</span></button>
     <button class="nav-item" onclick="nav('historial',this)"><i class="ti ti-history"></i><span>Historial</span></button>
+    <button class="nav-item" onclick="location.href=API_BASE+'/clientes'" id="nav-clientes" style="display:none"><i class="ti ti-users"></i><span>Clientes</span></button>
     <span class="nav-sec" id="nav-sec-vinos">Vinos</span>
     <button class="nav-item" onclick="nav('vresumen',this)" id="nav-vresumen"><i class="ti ti-chart-bar"></i><span>Resumen</span></button>
     <button class="nav-item" onclick="nav('vstock',this)" id="nav-vstock"><i class="ti ti-bottle"></i><span>Stock</span></button>
@@ -1760,6 +1761,7 @@ function mapVMov(r){return {id:r.id,vid:r.vino_id,local:r.local,tipo:r.tipo,cant
 async function loadVinos(){
   // el usuario Lector no ve el stock de vinos
   const okV=role==='admin'||role==='socio';
+  const nc=$f('nav-clientes');if(nc)nc.style.display=role==='admin'?'':'none';
   ['nav-sec-vinos','nav-vresumen','nav-vstock','nav-vmov','nav-vdeuda','nav-vrepo'].forEach(id=>{const e=$f(id);if(e)e.style.display=okV?'':'none'});
   if(!okV){vinos=[];vmovs=[];bvinos=[];return;}
   try{const d=await api('/vinos/state');vinos=d.vinos.map(mapVino);vmovs=d.movimientos.map(mapVMov);

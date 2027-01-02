@@ -1791,6 +1791,9 @@ const planillasPich = require('./traslados-planillas')(pool, { num, norm, claveV
 require('./vinos-auto')(app, pool, { norm, claveVino, plata, capitalizar, vincularLocal, leerHoja, columnasCatalogo, sheetsClient });
 require('./caja')(app, pool, { num, norm, claveVino, plata, vincularLocal, leerHoja, columnasCatalogo, sheetsClient, serviceAccountEmail, leerTraslados, resolvedorVinos, marcarSkuUnicos, planillasPich });
 
+// ---------- CLIENTES de las reservas de los dos locales: rutas en clientes.js ----------
+require('./clientes')(app, pool, { requireAdmin });
+
 app.get(['/stock', '/stock/'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'stock.html'));
 });
