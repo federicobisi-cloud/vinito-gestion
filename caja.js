@@ -989,7 +989,9 @@ module.exports = function montarCaja(app, pool, h) {
       const contado = Object.entries(billetes).reduce((a, [d, q]) => a + Number(d) * q, 0) + monedas;
       if (contado <= 0) throw fallo(400, 'Cargá el arqueo de la caja');
       const esperado = await efectivoEsperado(client, t.id);
-      const deja = Math.max(0, plataN(b.cambio_deja));
+      // el efectivo contado pasa entero como cambio del turno siguiente, salvo que el encargado indique cuánto deja (si retiró plata)
+      const sinDato = b.cambio_deja === undefined || b.cambio_deja === null || String(b.cambio_deja).trim() === '';
+      const deja = sinDato ? contado : Math.min(contado, Math.max(0, plataN(b.cambio_deja)));
       await client.query(`UPDATE caja_turnos SET estado='cerrado', cerrado_por=$1, cerrado_at=now(), billetes=$2, contado=$3, esperado=$4, cambio_deja=$5 WHERE id=$6`,
         [nombre, JSON.stringify({ ...billetes, monedas }), contado, esperado, deja, t.id]);
       await client.query('COMMIT');

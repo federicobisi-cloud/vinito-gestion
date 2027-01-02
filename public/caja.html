@@ -780,12 +780,13 @@ function vCierre() {
     ${S.billetes.map((d) => `<tr><td><b>${money(d)}</b></td><td><input class="fs" style="width:90px" inputmode="numeric" placeholder="0" value="${esc(z.b[d] || '')}" oninput="U.cierre.b[${d}]=this.value.replace(/\\D/g,'');document.getElementById('st${d}').textContent=(parseInt(this.value)||0)?'${'$'} '+(${d}*(parseInt(this.value)||0)).toLocaleString('es-AR'):'—';totCierre()"></td><td class="r" id="st${d}">${parseInt(z.b[d]) ? money(d * parseInt(z.b[d])) : '—'}</td></tr>`).join('')}
     <tr><td><b>Monedas y otros</b></td><td><input class="fs" style="width:90px" inputmode="numeric" placeholder="$ 0" value="${esc(z.monedas)}" oninput="U.cierre.monedas=this.value;totCierre()"></td><td></td></tr></tbody>
     <tfoot><tr><td>Total contado</td><td></td><td class="r" id="totCont">${money(total)}</td></tr></tfoot></table>
-    <label class="lbl">Cambio que queda para el próximo turno<input class="fld" inputmode="numeric" value="${esc(z.deja)}" placeholder="${S.cambioSugerido || ''}" oninput="U.cierre.deja=this.value"></label>
+    <label class="lbl">Cambio que queda para el próximo turno<input class="fld" id="dejaIn" inputmode="numeric" value="${esc(z.deja)}" placeholder="${total ? money(total) + ' (todo lo contado)' : 'Todo lo contado'}" oninput="U.cierre.deja=this.value"></label>
+    <p class="note" style="margin:-4px 0 0">Si lo dejás vacío, todo el efectivo contado pasa como cambio inicial del turno siguiente. Si retirás plata, poné solo lo que queda en la caja.</p>
     <p class="note" style="background:var(--bg);padding:10px;border-radius:10px">Al cerrar, el reporte del turno se envía por mail a los socios.</p>`}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn big" style="background:#fff;color:var(--ink);border:1.5px solid #DDD5CC" onclick="U.cierre=null;render()">${bloqueado ? 'Volver a cobrar' : 'Cancelar'}</button>
     <button class="btn w big" ${bloqueado ? 'disabled' : ''} onclick="cerrarTurno()">Cerrar turno</button></div></div></div>`;
 }
-function totCierre() { const z = U.cierre, t = S.billetes.reduce((a, d) => a + d * (parseInt(z.b[d]) || 0), 0) + num(z.monedas); document.getElementById('totCont').textContent = money(t); }
+function totCierre() { const z = U.cierre, t = S.billetes.reduce((a, d) => a + d * (parseInt(z.b[d]) || 0), 0) + num(z.monedas); document.getElementById('totCont').textContent = money(t); const d = document.getElementById('dejaIn'); if (d) d.placeholder = t ? money(t) + ' (todo lo contado)' : 'Todo lo contado'; }
 async function cerrarTurno() {
   const z = U.cierre;
   try { const r = await api('/turnos/cerrar', { body: { billetes: z.b, monedas: z.monedas, cambio_deja: z.deja } }); U.cierre = null; toast('Turno #' + r.numero + ' cerrado. El reporte se envía por mail a los socios.'); await cargar(); }
